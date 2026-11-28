@@ -27,6 +27,10 @@ def metrics(con, run):
         "SELECT COALESCE(SUM(CASE WHEN step!='judge' THEN cost_usd END),0), "
         "COALESCE(SUM(CASE WHEN step='judge' THEN cost_usd END),0) "
         "FROM calls WHERE run_id=? AND system=?", (run, SYSTEM)).fetchone()
+    has_think = "thinking_tokens" in {r[1] for r in con.execute("PRAGMA table_info(calls)")}
+    g_out, g_think = con.execute(
+        f"SELECT AVG(output_tokens), {'AVG(thinking_tokens)' if has_think else 'NULL'} "
+        "FROM calls WHERE run_id=? AND system=? AND step='grade' AND status='ok'", (run, SYSTEM)).fetchone()
     g_calls, g_in, g_cost = con.execute(
         "SELECT COUNT(*), AVG(input_tokens), COALESCE(SUM(cost_usd),0) "
         "FROM calls WHERE run_id=? AND system=? AND step='grade' AND status='ok'", (run, SYSTEM)).fetchone()
@@ -35,7 +39,7 @@ def metrics(con, run):
         (run, SYSTEM)).fetchall()
     return dict(n=n, ok=ok, rate=ok / n, wrong=wrong, prod=prod, judge=judge,
                 cps=prod / ok if ok else None, g_calls=g_calls, g_in=g_in or 0, g_cost=g_cost,
-                g_per_pass=g_calls / n, trials=trials)
+                g_per_pass=g_calls / n, g_out=g_out or 0, g_think=g_think, trials=trials)
 
 
 def main():
@@ -61,6 +65,11 @@ def main():
     row("appels grade", "g_calls", "{:.0f}")
     row("appels grade par passage", "g_per_pass", "{:.2f}")
     row("tokens d'entrée moyens de grade", "g_in", "{:.0f}")
+    row("tokens de sortie moyens de grade", "g_out", "{:.0f}")
+    if b["g_think"] is not None and v["g_think"] is not None:
+        row("dont raisonnement (moyenne)", "g_think", "{:.0f}")
+    else:
+        print("  (raisonnement non enregistré pour l'un des deux lots)")
     row("coût de grade ($)", "g_cost", "{:.4f}")
     print("\n  taux de succès par essai : référence " + " / ".join(f"{r:.1%}" for _, r in b["trials"])
           + " | variante " + " / ".join(f"{r:.1%}" for _, r in v["trials"]))

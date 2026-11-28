@@ -106,6 +106,26 @@ def main():
     for system, step, cost in rows:
         print(f"  {system:<11} {step:<9} {cost:.6f} $  {cost / totals[system]:>5.0%}")
 
+    section("Raisonnement caché (thinking_tokens, inclus dans la sortie et le coût)")
+    rows = conn.execute(
+        "SELECT system, step, COUNT(*), SUM(thinking_tokens IS NOT NULL), "
+        "COALESCE(SUM(CASE WHEN thinking_tokens IS NOT NULL THEN output_tokens END),0), "
+        "COALESCE(SUM(thinking_tokens),0), "
+        "COALESCE(SUM(thinking_tokens > 0),0) "
+        "FROM calls WHERE run_id = ? AND provider = 'anthropic' AND step != 'judge' AND status = 'ok' "
+        "GROUP BY system, step ORDER BY system, step", (run_id,)).fetchall()
+    if not any(r[3] for r in rows):
+        print("  non enregistré pour ce lot (lots antérieurs à l'ajout de la colonne)")
+    else:
+        print("  (moyennes calculées sur les appels où le raisonnement est enregistré)")
+        print(f"  {'système':<11} {'étape':<9} {'appels':>6} {'avec raison.':>12} {'sortie moy.':>11} "
+              f"{'raison. moy.':>12} {'part de la sortie':>18}")
+        for system, step, n, known, out_known, think, with_think in rows:
+            if not known:
+                continue
+            share = think / out_known if out_known else 0
+            print(f"  {system:<11} {step:<9} {n:>6} {with_think:>12} {out_known / known:>11.0f} "
+                  f"{think / known:>12.0f} {share:>18.0%}")
     section(f"Réconciliation : jour {args.day} (UTC), tous lots confondus")
     for provider in ("anthropic", "bedrock"):
         n, tin, tout, cost = conn.execute(

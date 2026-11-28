@@ -7,7 +7,7 @@ DB_PATH = pathlib.Path(__file__).resolve().parents[2] / "data" / "telemetry.db"
 COLUMNS = (
     "ts", "run_id", "system", "question_id", "trial", "step", "provider", "model",
     "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
-    "latency_ms", "cost_usd", "status", "error_type",
+    "latency_ms", "cost_usd", "status", "error_type", "thinking_tokens",
 )
 
 OUTCOME_COLUMNS = (
@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS calls (
     latency_ms INTEGER,
     cost_usd REAL,
     status TEXT NOT NULL DEFAULT 'ok',
-    error_type TEXT
+    error_type TEXT,
+    thinking_tokens INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_calls_run ON calls(run_id);
 
@@ -83,7 +84,20 @@ def connect(path=DB_PATH):
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn):
+    """Ajoute à une base existante les colonnes apparues depuis sa création.
+
+    thinking_tokens : tokens de raisonnement (déjà inclus dans output_tokens et
+    dans le coût). NULL = non enregistré (lots anciens), jamais 0 par défaut.
+    """
+    have = {r[1] for r in conn.execute("PRAGMA table_info(calls)")}
+    if "thinking_tokens" not in have:
+        conn.execute("ALTER TABLE calls ADD COLUMN thinking_tokens INTEGER")
+        conn.commit()
 
 
 def _insert(conn, table, allowed, row):

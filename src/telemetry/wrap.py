@@ -98,12 +98,15 @@ class _WrappedMessages:
             raise
         usage = msg.usage
         tin, tout = usage.input_tokens, usage.output_tokens
+        # Tokens de raisonnement : déjà inclus dans output_tokens (et dans le coût).
+        # None si le fournisseur ne les détaille pas.
+        thinking = getattr(getattr(usage, "output_tokens_details", None), "thinking_tokens", None)
         self._rec.log(
             step=step, provider="anthropic", model=model,
             input_tokens=tin, output_tokens=tout,
             cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
             cache_write_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
-            latency_ms=_ms(t0),
+            latency_ms=_ms(t0), thinking_tokens=thinking,
             cost_usd=cost_usd(self._rec.prices, model, tin, tout),
         )
         return msg
