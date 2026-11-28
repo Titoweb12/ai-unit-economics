@@ -11,6 +11,7 @@ Exemples :
   python -X utf8 src/run_measure.py --set main --n 2 --run-id test_2q
   python -X utf8 src/run_measure.py --set all --trials 3 --run-id lot_A
   python -X utf8 src/run_measure.py --set all --trials 3 --systems agent --grade-chars 300 --run-id agent_grade300
+  python -X utf8 src/run_measure.py --set all --trials 3 --systems agent --effort low --effort-steps grade --run-id agent_effort_low
 Relancer la même commande avec le même --run-id reprend là où elle s'est arrêtée.
 """
 import argparse
@@ -154,6 +155,8 @@ def main():
     ap.add_argument("--trials", type=int, default=1)
     ap.add_argument("--systems", default=",".join(ALL_SYSTEMS))
     ap.add_argument("--run-id", default=None)
+    ap.add_argument("--effort", default=None, help="variante : niveau d'effort demandé (low, medium...)")
+    ap.add_argument("--effort-steps", default="grade", help="étapes concernées par --effort (séparées par des virgules)")
     ap.add_argument("--grade-chars", type=int, default=0,
                     help="variante : l'étape grade ne voit que N caractères par passage (0 = désactivé)")
     args = ap.parse_args()
@@ -174,6 +177,10 @@ def main():
     if args.grade_chars:
         variants.truncate_grade(re.agent, args.grade_chars)
         print(f"VARIANTE : grade tronqué à {args.grade_chars} caractères par passage")
+
+    if args.effort:
+        variants.set_effort(args.effort_steps.split(","), args.effort)
+        print(f"VARIANTE : effort « {args.effort} » demandé pour les étapes {args.effort_steps}")
 
     runners = {
         "naif": re.run_naive,

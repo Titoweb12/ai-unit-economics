@@ -1,11 +1,14 @@
 """Compare une variante de l'agent à la mesure de référence et vérifie l'hypothèse écrite à l'avance.
 
-  python -X utf8 src/compare.py lot_A agent_grade300
+  python -X utf8 src/compare.py lot_A agent_grade300 --hyp grade300
+  python -X utf8 src/compare.py agent_base2 agent_effort_low --hyp effort_low
+  python -X utf8 src/compare.py lot_A agent_base2            (tableau seul, sans verdict)
 
-Lecture seule. Hypothèse (fixée AVANT la mesure) :
-  H1  l'entrée moyenne de `grade` baisse d'au moins 30 %
-  H2  le taux de succès ne perd pas plus de 4 points
-  H3  les refus à tort ne dépassent pas 22 passages
+Lecture seule. Les hypothèses sont fixées AVANT chaque mesure et ne se modifient pas ensuite.
+  grade300    H1 entrée moyenne de grade -30 % au moins ; H2 succès : au plus 4 points perdus ;
+              H3 refus à tort : 22 au plus.
+  effort_low  H1 sortie moyenne de grade -50 % au moins ; H2 succès : au plus 4 points perdus ;
+              H3 refus à tort : 22 au plus ; H4 coût par succès -8 % au moins.
 """
 import sqlite3
 import sys
@@ -14,6 +17,22 @@ from telemetry.store import DB_PATH
 
 SYSTEM = "agent"
 H1_MIN_DROP, H2_MAX_LOSS_PTS, H3_MAX_WRONG_REFUSALS = 0.30, 4.0, 22
+
+
+def hypotheses(name, b, v):
+    """Renvoie [(nom, confirmée ?, texte)] pour le jeu d'hypothèses `name`."""
+    loss = (b["rate"] - v["rate"]) * 100
+    h2 = ("H2", loss <= H2_MAX_LOSS_PTS, f"succès : {loss:.1f} points perdus (seuil : pas plus de {H2_MAX_LOSS_PTS:.0f})")
+    h3 = ("H3", v["wrong"] <= H3_MAX_WRONG_REFUSALS, f"refus à tort : {v['wrong']:.0f} (seuil : au plus {H3_MAX_WRONG_REFUSALS})")
+    if name == "grade300":
+        drop = 1 - v["g_in"] / b["g_in"] if b["g_in"] else 0
+        return [("H1", drop >= H1_MIN_DROP, f"entrée de grade : baisse de {drop:.0%} (seuil : au moins {H1_MIN_DROP:.0%})"), h2, h3]
+    if name == "effort_low":
+        drop = 1 - v["g_out"] / b["g_out"] if b["g_out"] else 0
+        cps = (v["cps"] / b["cps"] - 1) if b["cps"] and v["cps"] else 0
+        return [("H1", drop >= 0.50, f"sortie de grade : baisse de {drop:.0%} (seuil : au moins 50%)"), h2, h3,
+                ("H4", cps <= -0.08, f"coût par succès : {cps:+.1%} (seuil : -8% ou mieux)")]
+    sys.exit(f"jeu d'hypothèses inconnu : {name!r} (grade300, effort_low)")
 
 
 def metrics(con, run):
@@ -43,9 +62,15 @@ def metrics(con, run):
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    hyp = None
+    if "--hyp" in args:
+        i = args.index("--hyp")
+        hyp = args[i + 1] if i + 1 < len(args) else None
+        args = args[:i] + args[i + 2:]
+    if len(args) != 2:
         sys.exit(__doc__)
-    base_run, var_run = sys.argv[1], sys.argv[2]
+    base_run, var_run = args
     con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
     b, v = metrics(con, base_run), metrics(con, var_run)
 
@@ -74,15 +99,12 @@ def main():
     print("\n  taux de succès par essai : référence " + " / ".join(f"{r:.1%}" for _, r in b["trials"])
           + " | variante " + " / ".join(f"{r:.1%}" for _, r in v["trials"]))
 
-    drop = 1 - v["g_in"] / b["g_in"] if b["g_in"] else 0
-    loss = (b["rate"] - v["rate"]) * 100
-    print("\nHypothèse écrite avant la mesure")
-    for name, ok, text in (
-        ("H1", drop >= H1_MIN_DROP, f"entrée de grade : baisse de {drop:.0%} (seuil : au moins {H1_MIN_DROP:.0%})"),
-        ("H2", loss <= H2_MAX_LOSS_PTS, f"succès : {loss:.1f} points perdus (seuil : pas plus de {H2_MAX_LOSS_PTS:.0f})"),
-        ("H3", v["wrong"] <= H3_MAX_WRONG_REFUSALS, f"refus à tort : {v['wrong']:.0f} (seuil : au plus {H3_MAX_WRONG_REFUSALS})"),
-    ):
-        print(f"  {name} {'CONFIRMÉE ' if ok else 'RÉFUTÉE   '} {text}")
+    if hyp:
+        print(f"\nHypothèses écrites avant la mesure ({hyp})")
+        for name, ok, text in hypotheses(hyp, b, v):
+            print(f"  {name} {'CONFIRMÉE ' if ok else 'RÉFUTÉE   '} {text}")
+    else:
+        print("\n(pas de verdict : aucune --hyp donnée)")
     if b["cps"] and v["cps"]:
         print(f"\n  coût par succès : {(v['cps'] / b['cps'] - 1):+.1%} par rapport à la référence")
     if b["n"] != v["n"]:

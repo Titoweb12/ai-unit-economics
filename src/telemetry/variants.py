@@ -55,3 +55,15 @@ def truncate_grade(agent, max_chars):
 
     agent.ask_json = ask_json
     agent._grade_truncated = True
+
+
+def set_effort(steps, level):
+    """Demande l'effort `level` ("low", "medium"...) pour les étapes données, tous modules confondus.
+
+    Passe par extra_body : le projet 1 n'est pas modifié et le SDK n'a pas besoin
+    de connaître le paramètre. Si l'API refuse la valeur, l'appel échoue et
+    l'erreur est enregistrée (status=error) : rien n'est caché.
+    """
+    from . import wrap
+    for step in steps:
+        wrap.step_extra_body[step] = {"output_config": {"effort": level}}

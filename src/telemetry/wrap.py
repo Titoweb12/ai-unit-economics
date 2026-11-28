@@ -28,6 +28,10 @@ STEP_BY_FUNCTION = {
     "judge": "judge",
 }
 
+# Paramètres de requête ajoutés pour certaines étapes (variantes de mesure), ex. :
+# {"grade": {"output_config": {"effort": "low"}}}. Vide = comportement d'origine.
+step_extra_body = {}
+
 _ctx = {"run_id": None, "system": None, "question_id": None, "trial": None}
 _forced_steps = []
 stats = {"log_errors": 0}
@@ -88,6 +92,8 @@ class _WrappedMessages:
     def create(self, *args, **kwargs):
         model = kwargs.get("model", "unknown")
         step = detect_step()
+        if step in step_extra_body:
+            kwargs["extra_body"] = {**kwargs.get("extra_body", {}), **step_extra_body[step]}
         t0 = time.perf_counter()
         try:
             msg = self._real.create(*args, **kwargs)
