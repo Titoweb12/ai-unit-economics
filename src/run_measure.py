@@ -10,6 +10,7 @@ remplace les clients Anthropic et Bedrock des modules par des versions mesurées
 Exemples :
   python -X utf8 src/run_measure.py --set main --n 2 --run-id test_2q
   python -X utf8 src/run_measure.py --set all --trials 3 --run-id lot_A
+  python -X utf8 src/run_measure.py --set all --trials 3 --systems agent --grade-chars 300 --run-id agent_grade300
 Relancer la même commande avec le même --run-id reprend là où elle s'est arrêtée.
 """
 import argparse
@@ -23,6 +24,7 @@ import time
 
 from telemetry.pricing import load_prices
 from telemetry.store import connect, log_outcome, outcome_exists
+from telemetry import variants
 from telemetry.wrap import install, set_context, stats, tag_step
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -135,6 +137,10 @@ def summary(conn, run_id):
     n_failed = conn.execute(
         "SELECT COUNT(*) FROM outcomes WHERE run_id=? AND error IS NOT NULL", (run_id,)).fetchone()[0]
     print(f"\nTotal : {n} appels, {total:.6f} $ (juge compris)")
+    if variants.stats["grade_calls"]:
+        v = variants.stats
+        print(f"Variante grade : {v['grade_calls']} appels, {v['grade_truncated']} avec troncature, "
+              f"{v['grade_unparsed']} non analysés (laissés intacts), {v['chars_removed']} caractères retirés")
     print(f"Contrôles : {n_err} appel(s) en erreur, {n_unknown} étape(s) 'unknown', "
           f"{n_nocost} sans coût, {n_failed} passage(s) en erreur, "
           f"{stats['log_errors']} échec(s) d'enregistrement")
@@ -148,6 +154,8 @@ def main():
     ap.add_argument("--trials", type=int, default=1)
     ap.add_argument("--systems", default=",".join(ALL_SYSTEMS))
     ap.add_argument("--run-id", default=None)
+    ap.add_argument("--grade-chars", type=int, default=0,
+                    help="variante : l'étape grade ne voit que N caractères par passage (0 = désactivé)")
     args = ap.parse_args()
 
     set_names = list(QUESTION_FILES) if args.sets == "all" else args.sets.split(",")
@@ -162,6 +170,10 @@ def main():
     for label, mod in (("rag", re.rag), ("rag_strict", re.rag_strict), ("agent", re.agent)):
         print(f"clients enveloppés dans {label} : {install(mod, conn, prices) or 'aucun !'}")
     print(f"clients enveloppés dans run_eval : {install(re, conn, prices, {'judge_client': 'anthropic'}) or 'aucun !'}")
+
+    if args.grade_chars:
+        variants.truncate_grade(re.agent, args.grade_chars)
+        print(f"VARIANTE : grade tronqué à {args.grade_chars} caractères par passage")
 
     runners = {
         "naif": re.run_naive,
