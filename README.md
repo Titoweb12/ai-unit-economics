@@ -58,13 +58,30 @@ All three come from my previous project, [AWS-Agentic-Rag](https://github.com/Ti
 
 **Failures.** Runs that crash count as failures. In this batch one run failed on a validation error (an invalid request to the embedding model, most likely from an empty rewritten query) and was kept as a genuine failure. No infrastructure error (timeout, overload) occurred.
 
-**Reconciliation with billing.** On 25 November 2026 the database held 3,176,109 Anthropic tokens (2,414,457 in, 761,652 out) and $0.622; the provider console showed exactly 3,176,109 tokens and $0.62 (rounded to the cent). Titan costs only $0.004 over 784 calls, too small to check against the AWS bill.
+**Reconciliation with billing.** Two checks against the provider console, which counts everything billed to the API key:
+
+- *25 November 2026* (first full batch): 3,176,109 Anthropic tokens recorded and 3,176,109 on the console, identical; $0.622 computed vs $0.62 displayed (the console rounds to the cent).
+- *28 November 2026* (four later batches, reasoning tokens included): 3,637,470 tokens and $0.684 recorded vs 3,674,050 tokens and $0.69 on the console, a gap of 36,580 tokens (1.0 %). The gap is consistent with two diagnostic scripts that call the API without logging: the console's hourly breakdown shows an isolated 10,933-token hour matching the first one (estimated at about 11,000 tokens), and the remainder matches the second (estimated at about 25,000). This was not verified call by call.
+
+Titan costs only a few cents over several hundred calls, too small to check against the AWS bill.
+## Experiments
+
+Each experiment compares one change of the agent against a reference batch of 240 runs (80 questions × 3 trials). The hypotheses and their thresholds were written down before each run and never changed afterwards.
+
+| Experiment | Hypotheses | Result |
+|---|---|---|
+| **Reproducibility.** The same agent measured twice. | – | Success 87.5 % vs 86.2 %, cost per success −1.3 %. Success per trial ranges from 83.8 % to 90.0 %: this is the noise a variant has to beat. |
+| **Grade sees only 300 characters per passage.** | Grade input −30 %; success loss ≤ 4 points; wrongful refusals ≤ 22. | All three refuted. Grade input −25 %, but success −10 points, wrongful refusals 16 → 32, cost per success **+16 %**: the grader needs the full text, and the extra rewrite loops cost more than the shorter prompt saves. |
+| **Low reasoning effort on the grading step.** | Grade output −50 %; success loss ≤ 4 points; wrongful refusals ≤ 22; cost per success −8 %. | Two confirmed (success 86.2 % → 87.9 %, wrongful refusals 16 → 16), two refuted: grade output −27 %, cost per success **−7.0 %**, one point short of the threshold. |
+
+**What the measurements also showed.** The models reason before answering, and that reasoning is billed as output tokens. Recording it separately showed that hidden reasoning is about 37 % of the agent's production cost, and that 90 % of what the grading step outputs is reasoning, for a visible answer of about 30 tokens. Asking for a lower effort reduced the reasoning of that step by about 30 %, not more: the model keeps reasoning on the cases it finds hard.
 
 ## Limits
 
 - **The judge is Haiku, the same family as the generators**, which can favour them. One unsupported claim is enough to fail an answer, which is strict.
 - **Small and narrow**: 80 FAQ-style questions, 3 non-independent trials. Differences smaller than the spread between trials (for example agent vs strict RAG on success rate) are not conclusions.
 - **Language is not part of success**, although it is recorded.
+- **Reasoning tokens are included in all costs** (the models reason before answering and this is billed as output). They are recorded separately only from the second agent batch onwards, so the first batch cannot be broken down.
 - **Partial cost coverage**: only Haiku 5.5 and Titan at the dated prices; cache tokens are not priced; the judge is excluded from production cost.
 - **Cost, not value.** Revenue and incremental profit are out of scope. The value, ROI and break-even layer will rely on explicit assumptions and be kept visibly apart from these measurements.
 
