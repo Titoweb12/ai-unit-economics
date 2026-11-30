@@ -11,6 +11,8 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+import model
+
 ROOT = Path(__file__).resolve().parent.parent
 DB = Path(os.environ.get("AUE_DB", ROOT / "data" / "telemetry.db"))
 
@@ -197,6 +199,88 @@ TEXT = {
     },
 }
 
+
+SCEN = {
+    "en": {
+        "title": "5. Scenario (modelled, not measured)",
+        "banner": "This section is a model, not a measurement. It combines the measured figures above with assumptions that you can change; the default assumptions are illustrative, not data.",
+        "no_data": "The reference batches are not in this database, so no scenario can be computed.",
+        "lots_used": "Measured inputs pool these batches: {lots}.",
+        "meas_title": "Measured inputs (share of runs)",
+        "m_runs": "Runs", "m_ans": "Answered correctly", "m_ref": "Correct refusals",
+        "m_wrong": "Wrong answers delivered", "m_none": "No useful answer", "m_prod": "Production cost per question ($)",
+        "assump_title": "Assumptions (change them)",
+        "a_volume": "Questions per month", "a_minutes": "Minutes saved per correct answer",
+        "a_hourly": "Cost of one hour of work ($)", "a_wrong": "Minutes to catch and fix a wrong answer",
+        "a_refusal": "Minutes lost on a wrongful refusal", "a_judged": "Answers reviewed by a judge",
+        "a_catch": "Wrong answers a judge catches", "a_fixed": "Fixed monthly cost, {system} ($)",
+        "res_title": "Result per system",
+        "r_gain": "Gain", "r_wrong": "Wrong answers", "r_refusal": "Wrongful refusals", "r_prod": "Production",
+        "r_sup": "Supervision", "r_value": "Value per question ($)", "r_net": "Net per month ($)",
+        "r_be": "Break-even (questions/month)", "never": "never",
+        "chart_title": "Net per month by volume", "chart_x": "Questions per month", "chart_y": "Net per month ($)",
+        "head_e": "Per question, the {agent} beats the {strict} once a wrong answer costs more than **${usd:.2f}** (about {mins:.1f} min of work).",
+        "head_e_range": "Pair by pair of batches, this threshold ranges from {lo:.1f} to {hi:.1f} min: the conclusion depends on which batches are compared.",
+        "head_e_none": "With these assumptions, no cost of a wrong answer makes the two systems swap places.",
+        "head_x": "Monthly gains cross at **{v:,.0f} questions per month**; above it, the {winner} earns more.",
+        "head_x_none": "With these assumptions, the monthly gains do not cross.",
+        "formula_title": "How the value per question is computed",
+        "formula": "```\nvalue per question = correct answers × gain per answer\n                   − wrong answers × (1 − reviewed × caught) × cost of a wrong answer\n                   − wrongful refusals × minutes lost\n                   − production cost − reviewed × judge cost\nnet per month      = questions × value per question − fixed cost\n```\nCorrect refusals bring no time saving: only correct answers do. Costs are measured; everything else is an assumption.",
+    },
+    "fr": {
+        "title": "5. Scénario (modélisé, non mesuré)",
+        "banner": "Cette section est un modèle, pas une mesure. Elle combine les chiffres mesurés ci-dessus avec des hypothèses que vous pouvez changer ; les hypothèses par défaut sont illustratives, ce ne sont pas des données.",
+        "no_data": "Les lots de référence ne sont pas dans cette base : aucun scénario ne peut être calculé.",
+        "lots_used": "Les entrées mesurées regroupent ces lots : {lots}.",
+        "meas_title": "Entrées mesurées (part des passages)",
+        "m_runs": "Passages", "m_ans": "Réponses correctes", "m_ref": "Refus corrects",
+        "m_wrong": "Réponses fausses livrées", "m_none": "Aucune réponse utile", "m_prod": "Coût de production par question ($)",
+        "assump_title": "Hypothèses (à modifier)",
+        "a_volume": "Questions par mois", "a_minutes": "Minutes gagnées par réponse correcte",
+        "a_hourly": "Coût d'une heure de travail ($)", "a_wrong": "Minutes pour repérer et corriger une réponse fausse",
+        "a_refusal": "Minutes perdues pour un refus à tort", "a_judged": "Réponses relues par un juge",
+        "a_catch": "Réponses fausses détectées par un juge", "a_fixed": "Coût fixe mensuel, {system} ($)",
+        "res_title": "Résultat par système",
+        "r_gain": "Gain", "r_wrong": "Réponses fausses", "r_refusal": "Refus à tort", "r_prod": "Production",
+        "r_sup": "Supervision", "r_value": "Valeur par question ($)", "r_net": "Net par mois ($)",
+        "r_be": "Équilibre (questions/mois)", "never": "jamais",
+        "chart_title": "Net par mois selon le volume", "chart_x": "Questions par mois", "chart_y": "Net par mois ($)",
+        "head_e": "Par question, {agent} vaut mieux que {strict} dès qu'une réponse fausse coûte plus de **{usd:.2f} $** (environ {mins:.1f} min de travail).",
+        "head_e_range": "Couple de lots par couple de lots, ce seuil va de {lo:.1f} à {hi:.1f} min : la conclusion dépend des lots comparés.",
+        "head_e_none": "Avec ces hypothèses, aucun coût de réponse fausse n'inverse l'ordre des deux systèmes.",
+        "head_x": "Les gains mensuels se croisent à **{v:,.0f} questions par mois** ; au-dessus, {winner} gagne davantage.",
+        "head_x_none": "Avec ces hypothèses, les gains mensuels ne se croisent pas.",
+        "formula_title": "Comment la valeur par question est calculée",
+        "formula": "```\nvaleur par question = réponses correctes × gain par réponse\n                    − réponses fausses × (1 − relues × détectées) × coût d'une réponse fausse\n                    − refus à tort × minutes perdues\n                    − coût de production − relues × coût du juge\nnet par mois        = questions × valeur par question − coût fixe\n```\nLes refus corrects ne font gagner aucun temps : seules les réponses correctes en font gagner. Les coûts sont mesurés ; tout le reste est une hypothèse.",
+    },
+    "it": {
+        "title": "5. Scenario (modellato, non misurato)",
+        "banner": "Questa sezione è un modello, non una misura. Combina le cifre misurate qui sopra con ipotesi che puoi modificare; le ipotesi predefinite sono illustrative, non sono dati.",
+        "no_data": "I lotti di riferimento non sono in questo database: non si può calcolare alcuno scenario.",
+        "lots_used": "Gli input misurati raggruppano questi lotti: {lots}.",
+        "meas_title": "Input misurati (quota delle esecuzioni)",
+        "m_runs": "Esecuzioni", "m_ans": "Risposte corrette", "m_ref": "Rifiuti corretti",
+        "m_wrong": "Risposte sbagliate consegnate", "m_none": "Nessuna risposta utile", "m_prod": "Costo di produzione per domanda ($)",
+        "assump_title": "Ipotesi (da modificare)",
+        "a_volume": "Domande al mese", "a_minutes": "Minuti risparmiati per risposta corretta",
+        "a_hourly": "Costo di un'ora di lavoro ($)", "a_wrong": "Minuti per individuare e correggere una risposta sbagliata",
+        "a_refusal": "Minuti persi per un rifiuto errato", "a_judged": "Risposte riviste da un giudice",
+        "a_catch": "Risposte sbagliate individuate da un giudice", "a_fixed": "Costo fisso mensile, {system} ($)",
+        "res_title": "Risultato per sistema",
+        "r_gain": "Guadagno", "r_wrong": "Risposte sbagliate", "r_refusal": "Rifiuti errati", "r_prod": "Produzione",
+        "r_sup": "Supervisione", "r_value": "Valore per domanda ($)", "r_net": "Netto al mese ($)",
+        "r_be": "Pareggio (domande/mese)", "never": "mai",
+        "chart_title": "Netto al mese in base al volume", "chart_x": "Domande al mese", "chart_y": "Netto al mese ($)",
+        "head_e": "Per domanda, {agent} vale più di {strict} quando una risposta sbagliata costa oltre **{usd:.2f} $** (circa {mins:.1f} min di lavoro).",
+        "head_e_range": "Coppia di lotti per coppia di lotti, questa soglia va da {lo:.1f} a {hi:.1f} min: la conclusione dipende dai lotti confrontati.",
+        "head_e_none": "Con queste ipotesi, nessun costo di una risposta sbagliata inverte l'ordine dei due sistemi.",
+        "head_x": "I guadagni mensili si incrociano a **{v:,.0f} domande al mese**; oltre questa soglia {winner} guadagna di più.",
+        "head_x_none": "Con queste ipotesi, i guadagni mensili non si incrociano.",
+        "formula_title": "Come si calcola il valore per domanda",
+        "formula": "```\nvalore per domanda = risposte corrette × guadagno per risposta\n                   − risposte sbagliate × (1 − riviste × individuate) × costo di una risposta sbagliata\n                   − rifiuti errati × minuti persi\n                   − costo di produzione − riviste × costo del giudice\nnetto al mese      = domande × valore per domanda − costo fisso\n```\nI rifiuti corretti non fanno risparmiare tempo: solo le risposte corrette lo fanno. I costi sono misurati; tutto il resto è un'ipotesi.",
+    },
+}
+
 st.set_page_config(page_title="AI Unit Economics", layout="wide")
 
 # ---------- language switch (button row at the top of the page) ----------
@@ -213,7 +297,7 @@ SYS = L["systems"]
 
 
 @st.cache_data(show_spinner=False)
-def q(sql, params=(), _mtime=0.0):
+def q(sql, params=(), mtime=0.0):  # `mtime` (sans _) fait partie de la clé de cache : un lot ajouté apparaît sans redémarrer
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     try:
         return pd.read_sql(sql, con, params=params)
@@ -222,7 +306,7 @@ def q(sql, params=(), _mtime=0.0):
 
 
 def query(sql, params=()):
-    return q(sql, params, _mtime=DB.stat().st_mtime)
+    return q(sql, params, mtime=DB.stat().st_mtime)
 
 
 def named(df):
@@ -424,6 +508,108 @@ else:
     )
     fig.update_layout(height=300)
     st.plotly_chart(fig, width="stretch")
+
+# ---------- 5. Scenario (modelled) ----------
+S = SCEN[st.session_state["lang"]]
+st.divider()
+st.subheader(S["title"])
+st.warning(S["banner"])
+
+
+@st.cache_data(show_spinner=False)
+def scenario_data(mtime):
+    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    try:
+        profiles, used = model.load_profiles(con)
+        singles = {(sy, r): model.measured_profile(con, r, sy) for sy, runs in used.items() for r in runs}
+        return profiles, used, singles
+    finally:
+        con.close()
+
+
+profiles, used, singles = scenario_data(DB.stat().st_mtime)
+if not profiles:
+    st.info(S["no_data"])
+else:
+    st.caption(S["lots_used"].format(lots=" · ".join(f"{SYS[sy]} = {'+'.join(r)}" for sy, r in used.items())))
+    meas = pd.DataFrame(
+        [{"": SYS[sy], S["m_runs"]: p.n, S["m_ans"]: p.p_answer, S["m_ref"]: p.p_refusal,
+          S["m_wrong"]: p.w, S["m_none"]: p.r, S["m_prod"]: p.c} for sy, p in profiles.items()])
+    st.markdown(f"**{S['meas_title']}**")
+    st.dataframe(meas, hide_index=True, width="stretch", column_config={
+        S["m_ans"]: st.column_config.NumberColumn(format="percent"),
+        S["m_ref"]: st.column_config.NumberColumn(format="percent"),
+        S["m_wrong"]: st.column_config.NumberColumn(format="percent"),
+        S["m_none"]: st.column_config.NumberColumn(format="percent"),
+        S["m_prod"]: st.column_config.NumberColumn(format="%.6f"),
+    })
+
+    st.markdown(f"**{S['assump_title']}**")
+    c1, c2, c3, c4 = st.columns(4)
+    volume = c1.select_slider(S["a_volume"], options=[100, 300, 1000, 3000, 10000, 30000, 100000],
+                              value=10000, format_func=lambda v: f"{v:,}", key="a_volume")
+    minutes = c2.slider(S["a_minutes"], 0.0, 30.0, 5.0, 0.5, key="a_minutes")
+    hourly = c3.slider(S["a_hourly"], 10, 150, 40, 5, key="a_hourly")
+    wrong_min = c4.slider(S["a_wrong"], 0, 120, 15, 1, key="a_wrong")
+    c5, c6, c7 = st.columns(3)
+    refusal_min = c5.slider(S["a_refusal"], 0.0, 15.0, 2.0, 0.5, key="a_refusal")
+    judged = c6.select_slider(S["a_judged"], options=[0, 5, 100], value=0, format_func=lambda v: f"{v} %", key="a_judged")
+    catch = c7.slider(S["a_catch"], 0, 100, 80, 5, format="%d%%", key="a_catch")
+    fixed_defaults = {"naif": 200, "naif_strict": 200, "agent": 400}
+    fcols = st.columns(len(profiles))
+    fixed = {sy: fc.number_input(S["a_fixed"].format(system=SYS[sy]), min_value=0, value=fixed_defaults[sy],
+                                 step=50, key=f"a_fixed_{sy}") for fc, sy in zip(fcols, profiles)}
+    a = model.Assumptions(volume=volume, minutes_saved=minutes, hourly_cost=hourly, wrong_minutes=wrong_min,
+                          refusal_minutes=refusal_min, judged_share=judged / 100, catch_rate=catch / 100,
+                          fixed_cost={**model.Assumptions().fixed_cost, **fixed})
+
+    # --- results
+    st.markdown(f"**{S['res_title']}**")
+    rows = []
+    for sy, p in profiles.items():
+        v = model.value_per_question(p, a)
+        be = model.break_even_volume(p, a)
+        rows.append({"": SYS[sy], S["r_gain"]: v["gain"], S["r_wrong"]: v["wrong"], S["r_refusal"]: v["refusal"],
+                     S["r_prod"]: v["production"], S["r_sup"]: v["supervision"], S["r_value"]: v["total"],
+                     S["r_net"]: model.monthly_net(p, a), S["r_be"]: f"{be:,.0f}" if be else S["never"]})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
+        k: st.column_config.NumberColumn(format="%.3f") for k in (S["r_gain"], S["r_wrong"], S["r_refusal"], S["r_prod"], S["r_sup"], S["r_value"])
+    } | {S["r_net"]: st.column_config.NumberColumn(format="%,.0f")})
+
+    # --- chart: net per month by volume
+    vols = [10 ** (2 + 3 * i / 39) for i in range(40)]
+    curve = pd.DataFrame([{"v": x, "net": model.monthly_net(p, a, volume=x), "Sys": SYS[sy]}
+                          for sy, p in profiles.items() for x in vols])
+    fig = px.line(curve, x="v", y="net", color="Sys", log_x=True, color_discrete_map=COLOR_MAP,
+                  category_orders={"Sys": SYS_ORDER}, title=S["chart_title"],
+                  labels={"v": S["chart_x"], "net": S["chart_y"], "Sys": L["system"]})
+    fig.add_hline(y=0, line_color="#888", line_width=1)
+    fig.add_vline(x=a.volume, line_dash="dot", line_color="#888")
+    fig.update_layout(height=360)
+    st.plotly_chart(fig, width="stretch")
+
+    # --- headline: agent vs strict RAG
+    if "agent" in profiles and "naif_strict" in profiles:
+        pa, pb = profiles["agent"], profiles["naif_strict"]
+        e = model.wrong_cost_breakeven(pa, pb, a)
+        if e:
+            st.markdown(S["head_e"].format(agent=SYS["agent"], strict=SYS["naif_strict"], usd=e, mins=e / a.hourly_cost * 60))
+            pairs = [model.wrong_cost_breakeven(singles[("agent", ra)], singles[("naif_strict", rs)], a)
+                     for ra in used["agent"] for rs in used["naif_strict"]]
+            pairs = [x for x in pairs if x]
+            if len(pairs) > 1:
+                st.caption(S["head_e_range"].format(lo=min(pairs) / a.hourly_cost * 60, hi=max(pairs) / a.hourly_cost * 60))
+        else:
+            st.markdown(S["head_e_none"])
+        cx = model.crossover(pa, pb, a)
+        if cx:
+            st.markdown(S["head_x"].format(v=cx[0], winner=SYS["agent"] if cx[1] else SYS["naif_strict"]))
+        else:
+            st.markdown(S["head_x_none"])
+
+    with st.expander(S["formula_title"]):
+        st.markdown(S["formula"])
+
 
 # ---------- Limits ----------
 with st.expander(L["limits_title"]):
