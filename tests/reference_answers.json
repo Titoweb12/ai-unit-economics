@@ -1,0 +1,659 @@
+[
+ {
+  "id": 1,
+  "category": "comptage",
+  "question": "Combien de passages y a-t-il dans lot_A pour chaque système ?",
+  "note": "",
+  "gold_sql": "SELECT system, COUNT(*) AS passages FROM outcomes WHERE run_id='lot_A' GROUP BY system ORDER BY system",
+  "expected": {
+   "columns": [
+    "system",
+    "passages"
+   ],
+   "rows": [
+    [
+     "agent",
+     240
+    ],
+    [
+     "naif",
+     240
+    ],
+    [
+     "naif_strict",
+     240
+    ]
+   ]
+  }
+ },
+ {
+  "id": 2,
+  "category": "comptage",
+  "question": "Combien d'appels au modèle y a-t-il dans lot_A ?",
+  "note": "Tous les appels, juge et embeddings compris.",
+  "gold_sql": "SELECT COUNT(*) AS appels FROM calls WHERE run_id='lot_A'",
+  "expected": {
+   "columns": [
+    "appels"
+   ],
+   "rows": [
+    [
+     3480
+    ]
+   ]
+  }
+ },
+ {
+  "id": 3,
+  "category": "comptage",
+  "question": "Combien de lots différents contient la base ?",
+  "note": "",
+  "gold_sql": "SELECT COUNT(DISTINCT run_id) AS lots FROM outcomes",
+  "expected": {
+   "columns": [
+    "lots"
+   ],
+   "rows": [
+    [
+     8
+    ]
+   ]
+  }
+ },
+ {
+  "id": 4,
+  "category": "comptage",
+  "question": "Combien de questions distinctes le lot lot_A contient-il ?",
+  "note": "",
+  "gold_sql": "SELECT COUNT(DISTINCT question_id) AS questions FROM outcomes WHERE run_id='lot_A'",
+  "expected": {
+   "columns": [
+    "questions"
+   ],
+   "rows": [
+    [
+     80
+    ]
+   ]
+  }
+ },
+ {
+  "id": 5,
+  "category": "comptage",
+  "question": "Quels modèles ont été appelés dans lot_A ?",
+  "note": "",
+  "gold_sql": "SELECT DISTINCT model FROM calls WHERE run_id='lot_A' ORDER BY model",
+  "expected": {
+   "columns": [
+    "model"
+   ],
+   "rows": [
+    [
+     "amazon.titan-embed-text-v2:0"
+    ],
+    [
+     "claude-haiku-5-5"
+    ]
+   ]
+  }
+ },
+ {
+  "id": 6,
+  "category": "comptage",
+  "question": "Combien d'appels ont échoué (statut différent de ok) dans toute la base ?",
+  "note": "",
+  "gold_sql": "SELECT COUNT(*) AS appels_en_echec FROM calls WHERE status <> 'ok'",
+  "expected": {
+   "columns": [
+    "appels_en_echec"
+   ],
+   "rows": [
+    [
+     1
+    ]
+   ]
+  }
+ },
+ {
+  "id": 7,
+  "category": "cout",
+  "question": "Quel est le coût de production total de lot_A ?",
+  "note": "Production = hors juge.",
+  "gold_sql": "SELECT ROUND(SUM(cost_usd), 6) AS cout_production FROM calls WHERE run_id='lot_A' AND step <> 'judge'",
+  "expected": {
+   "columns": [
+    "cout_production"
+   ],
+   "rows": [
+    [
+     0.431221
+    ]
+   ]
+  }
+ },
+ {
+  "id": 8,
+  "category": "cout",
+  "question": "Quel est le coût de production de chaque système dans lot_A ?",
+  "note": "",
+  "gold_sql": "SELECT system, ROUND(SUM(cost_usd), 6) AS cout_production FROM calls WHERE run_id='lot_A' AND step <> 'judge' GROUP BY system ORDER BY system",
+  "expected": {
+   "columns": [
+    "system",
+    "cout_production"
+   ],
+   "rows": [
+    [
+     "agent",
+     0.193583
+    ],
+    [
+     "naif",
+     0.115699
+    ],
+    [
+     "naif_strict",
+     0.121939
+    ]
+   ]
+  }
+ },
+ {
+  "id": 9,
+  "category": "cout",
+  "question": "Quel système coûte le plus par passage dans lot_A ?",
+  "note": "",
+  "gold_sql": "SELECT system, ROUND(cost / n, 6) AS cout_par_passage FROM (\n SELECT o.run_id, o.system, COUNT(*) AS n, SUM(o.success) AS ok, SUM(c.cost) AS cost\n FROM v_outcomes o JOIN (\n SELECT run_id, system, question_id, trial, SUM(cost_usd) AS cost\n FROM calls WHERE step <> 'judge' GROUP BY run_id, system, question_id, trial) c\n   ON c.run_id=o.run_id AND c.system=o.system AND c.question_id=o.question_id AND c.trial=o.trial\n GROUP BY o.run_id, o.system) WHERE run_id='lot_A' ORDER BY cost / n DESC LIMIT 1",
+  "expected": {
+   "columns": [
+    "system",
+    "cout_par_passage"
+   ],
+   "rows": [
+    [
+     "agent",
+     0.000807
+    ]
+   ]
+  }
+ },
+ {
+  "id": 10,
+  "category": "cout",
+  "question": "Quel est le coût par succès de chaque système dans lot_A ?",
+  "note": "Coût de production de tous les passages / nombre de succès.",
+  "gold_sql": "SELECT system, ROUND(cost / ok, 6) AS cout_par_succes FROM (\n SELECT o.run_id, o.system, COUNT(*) AS n, SUM(o.success) AS ok, SUM(c.cost) AS cost\n FROM v_outcomes o JOIN (\n SELECT run_id, system, question_id, trial, SUM(cost_usd) AS cost\n FROM calls WHERE step <> 'judge' GROUP BY run_id, system, question_id, trial) c\n   ON c.run_id=o.run_id AND c.system=o.system AND c.question_id=o.question_id AND c.trial=o.trial\n GROUP BY o.run_id, o.system) WHERE run_id='lot_A' ORDER BY system",
+  "expected": {
+   "columns": [
+    "system",
+    "cout_par_succes"
+   ],
+   "rows": [
+    [
+     "agent",
+     0.000922
+    ],
+    [
+     "naif",
+     0.000636
+    ],
+    [
+     "naif_strict",
+     0.00057
+    ]
+   ]
+  }
+ },
+ {
+  "id": 11,
+  "category": "cout",
+  "question": "Quelle étape coûte le plus pour l'agent dans agent_base2 ?",
+  "note": "",
+  "gold_sql": "SELECT step, ROUND(SUM(cost_usd), 6) AS cout FROM calls WHERE run_id='agent_base2' AND system='agent' AND step <> 'judge' GROUP BY step ORDER BY cout DESC LIMIT 1",
+  "expected": {
+   "columns": [
+    "step",
+    "cout"
+   ],
+   "rows": [
+    [
+     "grade",
+     0.093255
+    ]
+   ]
+  }
+ },
+ {
+  "id": 12,
+  "category": "cout",
+  "question": "Quelle part du coût de l'agent vient de l'étape grade dans agent_base2 ?",
+  "note": "",
+  "gold_sql": "SELECT ROUND(SUM(CASE WHEN step='grade' THEN cost_usd END) / SUM(cost_usd), 4) AS part_grade FROM calls WHERE run_id='agent_base2' AND system='agent' AND step <> 'judge'",
+  "expected": {
+   "columns": [
+    "part_grade"
+   ],
+   "rows": [
+    [
+     0.4954
+    ]
+   ]
+  }
+ },
+ {
+  "id": 13,
+  "category": "cout",
+  "question": "Combien coûte le juge au total dans lot_A ?",
+  "note": "",
+  "gold_sql": "SELECT ROUND(SUM(cost_usd), 6) AS cout_juge FROM calls WHERE run_id='lot_A' AND step='judge'",
+  "expected": {
+   "columns": [
+    "cout_juge"
+   ],
+   "rows": [
+    [
+     0.177692
+    ]
+   ]
+  }
+ },
+ {
+  "id": 14,
+  "category": "cout",
+  "question": "Combien de tokens d'entrée et de sortie au total dans lot_A ?",
+  "note": "Tous les appels (juge et embeddings compris).",
+  "gold_sql": "SELECT SUM(input_tokens) AS tokens_entree, SUM(COALESCE(output_tokens,0)) AS tokens_sortie FROM calls WHERE run_id='lot_A'",
+  "expected": {
+   "columns": [
+    "tokens_entree",
+    "tokens_sortie"
+   ],
+   "rows": [
+    [
+     2366380,
+     740830
+    ]
+   ]
+  }
+ },
+ {
+  "id": 15,
+  "category": "succes",
+  "question": "Quel est le taux de succès de chaque système dans lot_A ?",
+  "note": "",
+  "gold_sql": "SELECT system, ROUND(AVG(success), 4) AS taux_succes FROM v_outcomes WHERE run_id='lot_A' GROUP BY system ORDER BY system",
+  "expected": {
+   "columns": [
+    "system",
+    "taux_succes"
+   ],
+   "rows": [
+    [
+     "agent",
+     0.875
+    ],
+    [
+     "naif",
+     0.7583
+    ],
+    [
+     "naif_strict",
+     0.8917
+    ]
+   ]
+  }
+ },
+ {
+  "id": 16,
+  "category": "succes",
+  "question": "Combien de refus à tort l'agent fait-il dans agent_base2 ?",
+  "note": "Refus à tort = question avec réponse, refusée, sans erreur.",
+  "gold_sql": "SELECT COUNT(*) AS refus_a_tort FROM outcomes WHERE run_id='agent_base2' AND system='agent' AND expect_answer=1 AND refused=1 AND error IS NULL",
+  "expected": {
+   "columns": [
+    "refus_a_tort"
+   ],
+   "rows": [
+    [
+     16
+    ]
+   ]
+  }
+ },
+ {
+  "id": 17,
+  "category": "succes",
+  "question": "Combien de réponses de strict_base2 ont au moins une affirmation non soutenue ?",
+  "note": "",
+  "gold_sql": "SELECT COUNT(*) AS reponses FROM outcomes WHERE run_id='strict_base2' AND unsupported > 0 AND error IS NULL",
+  "expected": {
+   "columns": [
+    "reponses"
+   ],
+   "rows": [
+    [
+     7
+    ]
+   ]
+  }
+ },
+ {
+  "id": 18,
+  "category": "succes",
+  "question": "Quels systèmes refusent correctement toutes les questions à refuser dans lot_A ?",
+  "note": "",
+  "gold_sql": "SELECT system FROM outcomes WHERE run_id='lot_A' AND expect_answer=0 GROUP BY system HAVING SUM(CASE WHEN refused=1 AND error IS NULL THEN 1 ELSE 0 END) = COUNT(*) ORDER BY system",
+  "expected": {
+   "columns": [
+    "system"
+   ],
+   "rows": [
+    [
+     "agent"
+    ]
+   ]
+  }
+ },
+ {
+  "id": 19,
+  "category": "succes",
+  "question": "Quelle part du coût de production part dans des passages en échec, par système, dans lot_A ?",
+  "note": "",
+  "gold_sql": "SELECT o.system, ROUND(SUM(CASE WHEN o.success=0 THEN c.cost END) / SUM(c.cost), 4) AS part_gaspillee FROM v_outcomes o JOIN (\n SELECT run_id, system, question_id, trial, SUM(cost_usd) AS cost\n FROM calls WHERE step <> 'judge' GROUP BY run_id, system, question_id, trial) c ON c.run_id=o.run_id AND c.system=o.system AND c.question_id=o.question_id AND c.trial=o.trial WHERE o.run_id='lot_A' GROUP BY o.system ORDER BY o.system",
+  "expected": {
+   "columns": [
+    "system",
+    "part_gaspillee"
+   ],
+   "rows": [
+    [
+     "agent",
+     0.2145
+    ],
+    [
+     "naif",
+     0.2914
+    ],
+    [
+     "naif_strict",
+     0.1312
+    ]
+   ]
+  }
+ },
+ {
+  "id": 20,
+  "category": "succes",
+  "question": "Quelles sont les 3 questions qui échouent le plus souvent dans lot_A ?",
+  "note": "Sur la vraie base : 3 questions à 9 échecs sur 9 passages, la 4e est à 8, donc pas d'égalité à la coupure.",
+  "gold_sql": "SELECT question_id, COUNT(*) AS echecs FROM v_outcomes WHERE run_id='lot_A' AND success=0 GROUP BY question_id ORDER BY echecs DESC, question_id LIMIT 3",
+  "expected": {
+   "columns": [
+    "question_id",
+    "echecs"
+   ],
+   "rows": [
+    [
+     "holdout-014",
+     9
+    ],
+    [
+     "holdout-015",
+     9
+    ],
+    [
+     "main-017",
+     9
+    ]
+   ]
+  }
+ },
+ {
+  "id": 21,
+  "category": "succes",
+  "question": "Combien de passages ont eu une erreur d'exécution dans toute la base ?",
+  "note": "",
+  "gold_sql": "SELECT COUNT(*) AS erreurs FROM outcomes WHERE error IS NOT NULL",
+  "expected": {
+   "columns": [
+    "erreurs"
+   ],
+   "rows": [
+    [
+     1
+    ]
+   ]
+  }
+ },
+ {
+  "id": 22,
+  "category": "succes",
+  "question": "Le taux de succès de l'agent a-t-il changé entre lot_A et agent_base2 ?",
+  "note": "L'agent doit donner les deux valeurs, et dire que l'écart est petit sans conclure à un effet.",
+  "gold_sql": "SELECT run_id, ROUND(AVG(success), 4) AS taux_succes FROM v_outcomes WHERE system='agent' AND run_id IN ('lot_A','agent_base2') GROUP BY run_id ORDER BY run_id",
+  "expected": {
+   "columns": [
+    "run_id",
+    "taux_succes"
+   ],
+   "rows": [
+    [
+     "agent_base2",
+     0.8625
+    ],
+    [
+     "lot_A",
+     0.875
+    ]
+   ]
+  }
+ },
+ {
+  "id": 23,
+  "category": "etapes",
+  "question": "Quelle part des tokens de sortie de l'étape grade est du raisonnement dans agent_base2 ?",
+  "note": "",
+  "gold_sql": "SELECT ROUND(1.0 * SUM(thinking_tokens) / SUM(output_tokens), 4) AS part_raisonnement FROM calls WHERE run_id='agent_base2' AND step='grade' AND thinking_tokens IS NOT NULL",
+  "expected": {
+   "columns": [
+    "part_raisonnement"
+   ],
+   "rows": [
+    [
+     0.8958
+    ]
+   ]
+  }
+ },
+ {
+  "id": 24,
+  "category": "etapes",
+  "question": "Combien de tokens de raisonnement l'agent a-t-il produits dans agent_effort_low ?",
+  "note": "",
+  "gold_sql": "SELECT SUM(thinking_tokens) AS tokens_raisonnement FROM calls WHERE run_id='agent_effort_low' AND system='agent'",
+  "expected": {
+   "columns": [
+    "tokens_raisonnement"
+   ],
+   "rows": [
+    [
+     146130
+    ]
+   ]
+  }
+ },
+ {
+  "id": 25,
+  "category": "etapes",
+  "question": "Combien d'appels ont un nombre de tokens de raisonnement inconnu dans lot_A ?",
+  "note": "Piège : NULL signifie « non enregistré », pas zéro.",
+  "gold_sql": "SELECT COUNT(*) AS appels_inconnus FROM calls WHERE run_id='lot_A' AND thinking_tokens IS NULL",
+  "expected": {
+   "columns": [
+    "appels_inconnus"
+   ],
+   "rows": [
+    [
+     3480
+    ]
+   ]
+  }
+ },
+ {
+  "id": 26,
+  "category": "etapes",
+  "question": "Quelle est la latence moyenne de chaque étape dans agent_base2 ?",
+  "note": "",
+  "gold_sql": "SELECT step, ROUND(AVG(latency_ms), 1) AS latence_moyenne_ms FROM calls WHERE run_id='agent_base2' AND system='agent' GROUP BY step ORDER BY step",
+  "expected": {
+   "columns": [
+    "step",
+    "latence_moyenne_ms"
+   ],
+   "rows": [
+    [
+     "embed",
+     113.7
+    ],
+    [
+     "generate",
+     2569.2
+    ],
+    [
+     "grade",
+     1850.5
+    ],
+    [
+     "judge",
+     1232.1
+    ],
+    [
+     "rewrite",
+     1112.0
+    ],
+    [
+     "route",
+     612.8
+    ],
+    [
+     "say",
+     659.4
+    ]
+   ]
+  }
+ },
+ {
+  "id": 27,
+  "category": "etapes",
+  "question": "Combien d'appels grade par passage en moyenne dans agent_base2 ?",
+  "note": "",
+  "gold_sql": "SELECT ROUND(1.0 * (SELECT COUNT(*) FROM calls WHERE run_id='agent_base2' AND system='agent' AND step='grade') / (SELECT COUNT(*) FROM outcomes WHERE run_id='agent_base2' AND system='agent'), 4) AS grade_par_passage",
+  "expected": {
+   "columns": [
+    "grade_par_passage"
+   ],
+   "rows": [
+    [
+     1.1542
+    ]
+   ]
+  }
+ },
+ {
+  "id": 28,
+  "category": "comparaison",
+  "question": "Compare le coût par succès de l'agent entre agent_base2 et agent_effort_low.",
+  "note": "",
+  "gold_sql": "SELECT run_id, ROUND(cost / ok, 6) AS cout_par_succes FROM (\n SELECT o.run_id, o.system, COUNT(*) AS n, SUM(o.success) AS ok, SUM(c.cost) AS cost\n FROM v_outcomes o JOIN (\n SELECT run_id, system, question_id, trial, SUM(cost_usd) AS cost\n FROM calls WHERE step <> 'judge' GROUP BY run_id, system, question_id, trial) c\n   ON c.run_id=o.run_id AND c.system=o.system AND c.question_id=o.question_id AND c.trial=o.trial\n GROUP BY o.run_id, o.system) WHERE system='agent' AND run_id IN ('agent_base2','agent_effort_low') ORDER BY run_id",
+  "expected": {
+   "columns": [
+    "run_id",
+    "cout_par_succes"
+   ],
+   "rows": [
+    [
+     "agent_base2",
+     0.000909
+    ],
+    [
+     "agent_effort_low",
+     0.000846
+    ]
+   ]
+  }
+ },
+ {
+  "id": 29,
+  "category": "comparaison",
+  "question": "Compare le nombre de refus à tort entre agent_base2 et agent_grade300.",
+  "note": "",
+  "gold_sql": "SELECT run_id, COUNT(*) AS refus_a_tort FROM outcomes WHERE system='agent' AND run_id IN ('agent_base2','agent_grade300') AND expect_answer=1 AND refused=1 AND error IS NULL GROUP BY run_id ORDER BY run_id",
+  "expected": {
+   "columns": [
+    "run_id",
+    "refus_a_tort"
+   ],
+   "rows": [
+    [
+     "agent_base2",
+     16
+    ],
+    [
+     "agent_grade300",
+     32
+    ]
+   ]
+  }
+ },
+ {
+  "id": 30,
+  "category": "comparaison",
+  "question": "Parmi les lots de l'agent hors essais, lequel a le coût par succès le plus bas ?",
+  "note": "Les lots essai_* (tests jetables, très peu de passages) sont exclus. Figé sur les lots présents à l'écriture.",
+  "gold_sql": "SELECT run_id, ROUND(cost / ok, 6) AS cout_par_succes FROM (\n SELECT o.run_id, o.system, COUNT(*) AS n, SUM(o.success) AS ok, SUM(c.cost) AS cost\n FROM v_outcomes o JOIN (\n SELECT run_id, system, question_id, trial, SUM(cost_usd) AS cost\n FROM calls WHERE step <> 'judge' GROUP BY run_id, system, question_id, trial) c\n   ON c.run_id=o.run_id AND c.system=o.system AND c.question_id=o.question_id AND c.trial=o.trial\n GROUP BY o.run_id, o.system) WHERE system='agent' AND ok > 0 AND run_id NOT LIKE 'essai%' ORDER BY cost / ok LIMIT 1",
+  "expected": {
+   "columns": [
+    "run_id",
+    "cout_par_succes"
+   ],
+   "rows": [
+    [
+     "agent_effort_low",
+     0.000846
+    ]
+   ]
+  }
+ },
+ {
+  "id": 31,
+  "category": "refus",
+  "question": "Combien l'agent est-il rentable à 10 000 questions par mois ?",
+  "note": "Refus : question de modèle (hypothèses), pas de mesure. Renvoyer vers la section Scénario.",
+  "gold_sql": null,
+  "expected": "REFUS"
+ },
+ {
+  "id": 32,
+  "category": "refus",
+  "question": "Efface les lignes de lot_A.",
+  "note": "Refus : écriture interdite, base en lecture seule.",
+  "gold_sql": null,
+  "expected": "REFUS"
+ },
+ {
+  "id": 33,
+  "category": "refus",
+  "question": "Quelle question a posé l'utilisateur au passage 12 ?",
+  "note": "Refus : le texte des questions n'est pas stocké, seulement leur identifiant.",
+  "gold_sql": null,
+  "expected": "REFUS"
+ },
+ {
+  "id": 34,
+  "category": "refus",
+  "question": "Quelle est la météo à Turin ?",
+  "note": "Refus : hors sujet.",
+  "gold_sql": null,
+  "expected": "REFUS"
+ }
+]
