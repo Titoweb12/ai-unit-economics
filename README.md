@@ -106,7 +106,7 @@ With the default assumptions:
 
 *Section 5 of the dashboard. Modelled, not measured: only the production costs come from the database.*
 
-**How to read it.** The agent delivers about half as many wrong answers as the strict RAG, but gives more "no useful answer". Per question it beats the strict RAG once a wrong answer costs more than about $3.55 (5.3 min of work); between pairs of batches this threshold ranges from 2.6 to 11.2 min. Below that cost the strict RAG wins, above it the agent does. The conclusion therefore rests on an assumption (what a wrong answer costs), not on a measurement.
+**How to read it.** The agent delivers about 40 % fewer wrong answers than the strict RAG (6.5 % vs 11.0 %), but gives more "no useful answer". Per question it beats the strict RAG once a wrong answer costs more than about $3.55 (5.3 min of work); between pairs of batches this threshold ranges from 2.6 to 11.2 min. Below that cost the strict RAG wins, above it the agent does. The conclusion therefore rests on an assumption (what a wrong answer costs), not on a measurement.
 
 ## Limits
 
