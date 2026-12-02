@@ -12,12 +12,13 @@ humaine ; ensuite on n'y touche plus (comme les hypothèses pré-enregistrées).
 """
 import argparse
 import json
+import os
 import pathlib
 import sqlite3
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DB = ROOT / "data" / "telemetry.db"
+DB = pathlib.Path(os.environ.get("AUE_DB", ROOT / "data" / "telemetry.db"))
 OUT = pathlib.Path(__file__).resolve().parent / "reference_answers.json"
 
 # production = tout sauf le juge ; une « passe » = (run_id, system, question_id, trial)
