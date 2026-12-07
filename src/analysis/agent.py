@@ -41,30 +41,42 @@ SCHEMA_COLUMNS = {
 assert set(SCHEMA_COLUMNS) == ALLOWED_TABLES, "le schéma décrit au modèle doit couvrir les tables autorisées"
 
 
-def _schema_text():
-    return "\n".join(f"- {name}({', '.join(cols)})" for name, cols in SCHEMA_COLUMNS.items())
+RAW_TABLES = ("v_outcomes", "outcomes", "calls")   # variante « tables brutes » : aucune vue de métriques
 
 
-SYSTEM_PROMPT = f"""You are the analysis assistant of the "AI Unit Economics" project. You answer questions about MEASURED data: the tokens, costs, successes and failures of three AI systems that answer questions about AWS documentation. You answer ONLY from the result of SQL queries you run with run_sql. Never answer from memory or guess a number.
+def _schema_text(tables):
+    return "\n".join(f"- {name}({', '.join(SCHEMA_COLUMNS[name])})" for name in tables)
 
-DATA (SQLite, read-only). Prefer the views v_run_system, v_step and v_pass; use the tables only when the views cannot answer.
-{_schema_text()}
 
-VALUES
+_INTRO = """You are the analysis assistant of the "AI Unit Economics" project. You answer questions about MEASURED data: the tokens, costs, successes and failures of three AI systems that answer questions about AWS documentation. You answer ONLY from the result of SQL queries you run with run_sql. Never answer from memory or guess a number.
+"""
+
+_VALUES = """VALUES
 - system: 'naif' = original RAG, 'naif_strict' = strict RAG, 'agent' = LangGraph agent.
-- run_id is a batch (one full measurement run). Do not assume which batches exist: list them with SELECT DISTINCT run_id FROM v_run_system. If the question does not name a batch, show one row per run_id; never add batches together unless asked.
-- step: route, rewrite, embed, grade, generate, say, judge. The judge only evaluates answers; its cost is NOT production cost. v_step includes the judge step: exclude step='judge' when the question is about production.
+- run_id is a batch (one full measurement run). Do not assume which batches exist: list them with SELECT DISTINCT run_id FROM {batches}. If the question does not name a batch, show one row per run_id; never add batches together unless asked.
+- step: route, rewrite, embed, grade, generate, say, judge. The judge only evaluates answers; its cost is NOT production cost.{step_note}
 - A pass is one system answering one question in one trial. There are 3 trials per question.
+"""
 
-DEFINITIONS (fixed, same as the project README)
-- success: question with an answer -> an answer was given, 0 unsupported claims, expected passage used; question to refuse -> the system refused; an execution error is a failure.
+_DEFS_COMMON = """- success: question with an answer -> an answer was given, 0 unsupported claims, expected passage used; question to refuse -> the system refused; an execution error is a failure.
+- thinking_tokens are hidden reasoning tokens, already included in output_tokens and in costs. NULL means "not recorded", never zero.
+- Costs are in US dollars."""
+
+_DEFS_VIEWS = """DEFINITIONS (fixed, same as the project README)
+""" + _DEFS_COMMON + """
 - cost per question = production cost of all passes / passes. cost per success = production cost of all passes / successes. wasted_share = production cost of failed passes / total production cost.
 - refusal_rate = refused passes without error / passes. wrongful_refusals = refusals on a question that had an answer; correct_refusals = refusals on a question to refuse.
-- thinking_tokens are hidden reasoning tokens, already included in output_tokens and in costs. NULL means "not recorded", never zero.
-- Costs are in US dollars.
+"""
 
-HOW TO WORK
-- Write one SQLite SELECT at a time. If the result is an error, read the message and correct the query. You have at most {MAX_QUERIES} queries per question.
+_DEFS_RAW = """DEFINITIONS (fixed, same as the project README)
+""" + _DEFS_COMMON + """
+- production cost = cost_usd of the calls whose step is not 'judge'. A pass is one row of outcomes; its calls are the rows of calls with the same (run_id, system, question_id, trial).
+- cost per question = production cost of all passes / passes. cost per success = production cost of all passes / successes. wasted share = production cost of failed passes / total production cost.
+- refusal rate = passes with refused = 1 and no error / passes. A wrongful refusal is a refusal on a question with expect_answer = 1; a correct refusal is one with expect_answer = 0.
+"""
+
+_WORK = """HOW TO WORK
+- Write one SQLite SELECT at a time. If the result is an error, read the message and correct the query. You have at most {max_queries} queries per question.
 - If a result says it is truncated, aggregate or add a LIMIT instead of reading more rows.
 - Then answer in the language of the question, in 1 to 3 sentences, with the numbers from the result (units: $, %, tokens), and name the batch(es) you used. If the result is empty, say that nothing matches. Do not mention SQL unless asked.
 
@@ -74,6 +86,31 @@ REFUSE (call refuse with a one-sentence reason in the language of the question) 
 - asks for the text of a question or of an answer, or about a person: only identifiers and counters are stored;
 - is unrelated to these measurements, or needs data that is not in the tables above.
 """
+
+
+def build_system_prompt(variant="views"):
+    """variant « views » : vues de métriques + tables ; « raw » : tables brutes seulement."""
+    if variant == "views":
+        data = ("DATA (SQLite, read-only). Prefer the views v_run_system, v_step and v_pass; use the tables only "
+                "when the views cannot answer.\n" + _schema_text(SCHEMA_COLUMNS))
+        values = _VALUES.format(batches="v_run_system", step_note=" v_step includes the judge step: exclude step='judge' when the question is about production.")
+        defs = _DEFS_VIEWS
+    elif variant == "raw":
+        data = ("DATA (SQLite, read-only). calls has one row per model call; outcomes has one row per pass and "
+                "v_outcomes is outcomes plus the column success. They join on (run_id, system, question_id, trial).\n"
+                + _schema_text(RAW_TABLES))
+        values = _VALUES.format(batches="outcomes", step_note="")
+        defs = _DEFS_RAW
+    else:
+        raise ValueError(f"variante inconnue : {variant}")
+    return "\n".join([_INTRO, data, "", values, defs, _WORK.format(max_queries=MAX_QUERIES)])
+
+
+def allowed_tables(variant="views"):
+    return set(SCHEMA_COLUMNS) if variant == "views" else set(RAW_TABLES)
+
+
+SYSTEM_PROMPT = build_system_prompt("views")
 
 TOOLS = [
     {
@@ -124,7 +161,7 @@ def _text_of(content):
     return "".join(b.text for b in content if getattr(b, "type", None) == "text" and getattr(b, "text", None)).strip()
 
 
-def ask(question, client, db, model=MODEL, tag_step=None):
+def ask(question, client, db, model=MODEL, tag_step=None, system_prompt=None):
     """Répond à une question. `db` est un ReadOnlyDB. `tag_step(nom)` : gestionnaire de contexte
     facultatif pour nommer l'étape de chaque appel (« sql » avant le premier résultat, « answer » après)."""
     from contextlib import nullcontext
@@ -134,7 +171,7 @@ def ask(question, client, db, model=MODEL, tag_step=None):
     stage = "sql"
     try:
         for _ in range(MAX_QUERIES + 2):
-            kwargs = dict(model=model, max_tokens=MAX_TOKENS, system=SYSTEM_PROMPT, tools=TOOLS, messages=messages)
+            kwargs = dict(model=model, max_tokens=MAX_TOKENS, system=system_prompt or SYSTEM_PROMPT, tools=TOOLS, messages=messages)
             if len(res.queries) >= MAX_QUERIES:
                 kwargs["tool_choice"] = {"type": "none"}     # plus de requête : il doit conclure
             with tag(stage):

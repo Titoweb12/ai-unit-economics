@@ -43,7 +43,8 @@ def _first_word(sql):
 
 
 class ReadOnlyDB:
-    def __init__(self, path):
+    def __init__(self, path, allowed_tables=None):
+        self.allowed = set(allowed_tables or ALLOWED_TABLES)
         self._conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         create_views(self._conn)          # avant l'autorisateur : créer une vue est du DDL
         self._conn.set_authorizer(self._authorize)
@@ -55,7 +56,7 @@ class ReadOnlyDB:
         if action == sqlite3.SQLITE_SELECT:
             return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_READ:
-            if arg1 in ALLOWED_TABLES:
+            if arg1 in self.allowed:
                 return sqlite3.SQLITE_OK
             self._why = f"la table ou vue « {arg1} » n'est pas autorisée"
         elif action == sqlite3.SQLITE_FUNCTION:
@@ -94,7 +95,7 @@ class ReadOnlyDB:
             if "not authorized" in msg or "prohibited" in msg:
                 why = self._why or msg
                 raise GuardError(f"Accès refusé : {why}. Tables et vues autorisées : "
-                                 f"{', '.join(sorted(ALLOWED_TABLES))}.") from None
+                                 f"{', '.join(sorted(self.allowed))}.") from None
             if "interrupted" in msg:
                 raise GuardError(f"Requête interrompue : plus de {max_seconds:g} s.") from None
             raise GuardError(f"Erreur SQL : {msg}") from None
