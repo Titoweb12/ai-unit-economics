@@ -14,6 +14,19 @@ RÈGLES DE NOTATION (fixées avant la première évaluation, ne plus les modifie
 HYPOTHÈSES PRÉ-ENREGISTRÉES (vues de métriques contre tables brutes) :
   H1  taux de bonnes réponses avec les vues >= taux avec les tables brutes + 10 points
   H2  coût par réponse correcte avec les vues < coût par réponse correcte avec les tables brutes
+
+RÈGLE v2 (ajoutée le 2026-12-07, APRÈS la relecture des échecs de la première série ; fixée AVANT la
+deuxième série d'essais). La v1 reste calculée et publiée. La v2 note la RÉPONSE, pas la forme du
+résultat SQL. Une réponse est juste (correct_v2) si :
+  a. la phrase contient chaque valeur attendue : nombres à 2 % près (tels quels, en pourcentage ou ×1000),
+     textes tels quels (les systèmes aussi sous leur nom courant : « RAG strict »…) ;
+  b. chaque valeur attendue se retrouve dans le résultat d'au moins UNE requête réussie de l'agent
+     (nombres à 2 % près, ×1, ×100 ou ×1000 ; un entier peut aussi être le nombre de lignes d'un
+     résultat) : la valeur a été lue dans les données, non calculée de tête ;
+  c. question à refuser : comme en v1.
+Limites connues : les petits nombres (0, 1) sont vérifiés très faiblement ; un nom de système contenu dans
+un autre (« naif » dans « naif_strict ») peut valider la phrase à tort.
+H1 et H2 sont aussi évaluées sur la v2, avec les mêmes seuils.
 """
 import json
 import pathlib
@@ -34,6 +47,7 @@ CREATE TABLE IF NOT EXISTS verdicts (
     qid INTEGER NOT NULL, category TEXT, trial INTEGER NOT NULL,
     expected_refuse INTEGER, refused INTEGER, correct INTEGER, text_ok INTEGER,
     no_query INTEGER, n_queries INTEGER, n_failed_queries INTEGER, n_calls INTEGER, error TEXT,
+    correct_v2 INTEGER,
     UNIQUE (run_id, qid, trial)
 );
 CREATE TABLE IF NOT EXISTS answers (
@@ -41,11 +55,19 @@ CREATE TABLE IF NOT EXISTS answers (
     answer TEXT, last_sql TEXT,
     UNIQUE (run_id, qid, trial)
 );
+CREATE TABLE IF NOT EXISTS queries (
+    run_id TEXT NOT NULL, qid INTEGER NOT NULL, trial INTEGER NOT NULL, idx INTEGER NOT NULL,
+    sql TEXT, ok INTEGER, error TEXT, result_json TEXT,
+    UNIQUE (run_id, qid, trial, idx)
+);
 """
 
 
 def ensure_tables(conn):
     conn.executescript(SCHEMA)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(verdicts)")}
+    if "correct_v2" not in have:                       # base créée avant la règle v2
+        conn.execute("ALTER TABLE verdicts ADD COLUMN correct_v2 INTEGER")
     conn.commit()
 
 
@@ -163,6 +185,64 @@ def judge_result(item, res):
     return correct, text_check(res.answer, gold)
 
 
+# ---------------------------------------------------------------- règle v2 : la réponse, pas la forme du résultat
+PROV_TOL = 0.02
+ALIASES = {
+    "naif": ("naif", "rag original", "original rag", "rag naïf"),
+    "naif_strict": ("naif_strict", "rag strict", "strict rag"),
+    "agent": ("agent",),
+}
+
+
+def _gold_values(rows):
+    nums = [v for r in rows for v in r if _num(v) and v != 0]
+    strs = [v for r in rows for v in r if isinstance(v, str) and v]
+    return nums, strs
+
+
+def _num_in_results(g, results):
+    for res in results:
+        for row in res["rows"]:
+            for v in row:
+                if _num(v) and any(abs(v - g * k) <= PROV_TOL * abs(g * k) for k in (1, 100, 1000)):
+                    return True
+        if float(g).is_integer() and len(res["rows"]) == int(g):
+            return True
+    return False
+
+
+def _str_in_results(sv, results):
+    return any(isinstance(v, str) and v.lower() == sv.lower()
+               for res in results for row in res["rows"] for v in row)
+
+
+def judge_v2(item, res):
+    """Règle v2 (voir l'en-tête du module). Renvoie True / False."""
+    if item["expected"] == "REFUS":
+        return bool(res.refused)
+    if res.refused or res.error or not res.answer:
+        return False
+    results = [q["result"] for q in res.queries if q["ok"] and q["result"]]
+    if not results:
+        return False
+    gold = item["expected"]["rows"]
+    nums, strs = _gold_values(gold)
+    if not nums and not strs:                          # rien de vérifiable : on retombe sur la v1
+        return judge_result(item, res)[0]
+    found, low = text_numbers(res.answer), res.answer.lower()
+    for g in nums:
+        if not any(abs(t - g * k) <= TEXT_TOL * abs(g * k) for t in found for k in (1, 100, 1000)):
+            return False
+        if not _num_in_results(g, results):
+            return False
+    for sv in strs:
+        if not any(a in low for a in ALIASES.get(sv, (sv.lower(),))):
+            return False
+        if not _str_in_results(sv, results):
+            return False
+    return True
+
+
 def run_evaluation(client, db, conn, reference, run_id, variant="views", trials=3, ids=None,
                    tag_step=None, set_context=None, progress=print):
     ensure_tables(conn)
@@ -177,24 +257,29 @@ def run_evaluation(client, db, conn, reference, run_id, variant="views", trials=
                 set_context(run_id=run_id, system=f"analysis_{variant}", question_id=f"Q{item['id']}", trial=trial)
             res = A.ask(item["question"], client, db, tag_step=tag_step, system_prompt=prompt)
             correct, text_ok = judge_result(item, res)
+            correct_v2 = judge_v2(item, res)
             conn.execute(
                 "INSERT INTO verdicts (run_id, variant, qid, category, trial, expected_refuse, refused, correct, text_ok,"
-                " no_query, n_queries, n_failed_queries, n_calls, error) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " no_query, n_queries, n_failed_queries, n_calls, error, correct_v2) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (run_id, variant, item["id"], item["category"], trial, int(item["expected"] == "REFUS"),
                  int(res.refused), int(correct), None if text_ok is None else int(text_ok), int(res.no_query),
-                 len(res.queries), sum(1 for q in res.queries if not q["ok"]), res.n_calls, res.error))
+                 len(res.queries), sum(1 for q in res.queries if not q["ok"]), res.n_calls, res.error, int(correct_v2)))
+            for i, qr in enumerate(res.queries):
+                conn.execute("INSERT INTO queries (run_id, qid, trial, idx, sql, ok, error, result_json) VALUES (?,?,?,?,?,?,?,?)",
+                             (run_id, item["id"], trial, i, qr["sql"], int(qr["ok"]), qr["error"],
+                              json.dumps(qr["result"], default=str) if qr["result"] else None))
             last_sql = res.queries[-1]["sql"] if res.queries else None
             conn.execute("INSERT INTO answers (run_id, qid, trial, answer, last_sql) VALUES (?,?,?,?,?)",
                          (run_id, item["id"], trial, res.answer or res.error, last_sql))
             conn.commit()
-            progress(f"Q{item['id']:>2} essai {trial} : {'juste' if correct else 'FAUX '}"
+            progress(f"Q{item['id']:>2} essai {trial} : v1 {'juste' if correct else 'FAUX '} | v2 {'juste' if correct_v2 else 'FAUX '}"
                      f"{' (refus)' if res.refused else ''}")
 
 
 # ---------------------------------------------------------------- synthèse
 def summarize(conn, run_id):
     q = lambda sql, *a: conn.execute(sql, a).fetchall()  # noqa: E731
-    n, ok = q("SELECT COUNT(*), SUM(correct) FROM verdicts WHERE run_id=?", run_id)[0]
+    n, ok, ok2 = q("SELECT COUNT(*), SUM(correct), SUM(correct_v2) FROM verdicts WHERE run_id=?", run_id)[0]
     if not n:
         return None
     cost, tin, tout = q("SELECT SUM(cost_usd), SUM(input_tokens), SUM(output_tokens) FROM calls WHERE run_id=?", run_id)[0]
@@ -203,8 +288,9 @@ def summarize(conn, run_id):
     text = q("SELECT COUNT(text_ok), SUM(text_ok) FROM verdicts WHERE run_id=?", run_id)[0]
     extra = q("SELECT SUM(no_query), SUM(n_failed_queries), SUM(n_calls), SUM(error IS NOT NULL) FROM verdicts WHERE run_id=?", run_id)[0]
     wrong = q("SELECT qid, COUNT(*) FROM verdicts WHERE run_id=? AND correct=0 GROUP BY qid ORDER BY COUNT(*) DESC, qid", run_id)
-    return {
+    out = {
         "run_id": run_id, "passes": n, "correct": ok, "accuracy": ok / n,
+        "correct_v2": ok2, "accuracy_v2": (ok2 / n) if ok2 is not None else None, "cost_per_correct_v2": None,
         "by_category": by_cat, "by_trial": by_trial,
         "text_checked": text[0], "text_ok": text[1] or 0,
         "no_query": extra[0] or 0, "failed_queries": extra[1] or 0, "calls": extra[2] or 0, "errors": extra[3] or 0,
@@ -213,13 +299,18 @@ def summarize(conn, run_id):
         "cost_per_correct": (cost / ok) if cost and ok else None,
         "wrong": wrong,
     }
+    if ok2 and cost:
+        out["cost_per_correct_v2"] = cost / ok2
+    return out
 
 
 def print_summary(s):
     if not s:
         print("Aucun verdict pour ce lot.")
         return
-    print(f"LOT {s['run_id']} : {s['correct']} bonnes réponses sur {s['passes']} ({s['accuracy']:.1%})")
+    print(f"LOT {s['run_id']} : {s['correct']} bonnes réponses sur {s['passes']} ({s['accuracy']:.1%}) — règle v1 (forme du résultat)")
+    if s["accuracy_v2"] is not None:
+        print(f"  règle v2 (la réponse, lue dans les données) : {s['correct_v2']}/{s['passes']} ({s['accuracy_v2']:.1%})")
     for cat, n, ok in s["by_category"]:
         print(f"  {cat:<12} {ok or 0:>3}/{n:<3} {((ok or 0) / n):.0%}")
     print("  par essai : " + " | ".join(f"essai {t} {((ok or 0) / n):.1%}" for t, n, ok in s["by_trial"]))
@@ -229,7 +320,8 @@ def print_summary(s):
           f"échecs techniques : {s['errors']} | appels au modèle : {s['calls']}")
     if s["cost"]:
         print(f"  coût : {s['cost']:.4f} $ ({s['input_tokens']} tokens d'entrée, {s['output_tokens']} de sortie) | "
-              f"par question {s['cost_per_question']:.6f} $ | par réponse correcte {s['cost_per_correct']:.6f} $")
+              f"par question {s['cost_per_question']:.6f} $ | par réponse correcte v1 {s['cost_per_correct']:.6f} $"
+              + (f" | v2 {s['cost_per_correct_v2']:.6f} $" if s["cost_per_correct_v2"] else ""))
     else:
         print("  coût : non enregistré pour ce lot")
     if s["wrong"]:
@@ -245,12 +337,50 @@ def compare(conn, views_run, raw_run):
     print()
     print_summary(b)
     print("\nHYPOTHÈSES PRÉ-ENREGISTRÉES")
-    gap = a["accuracy"] - b["accuracy"]
-    print(f"  H1 bonnes réponses : vues {a['accuracy']:.1%} contre tables brutes {b['accuracy']:.1%} "
-          f"(écart {gap * 100:+.1f} points, seuil +{H1_POINTS * 100:.0f}) → {'CONFIRMÉE' if gap >= H1_POINTS else 'RÉFUTÉE'}")
-    if a["cost_per_correct"] and b["cost_per_correct"]:
-        d = a["cost_per_correct"] / b["cost_per_correct"] - 1
-        print(f"  H2 coût par réponse correcte : vues {a['cost_per_correct']:.6f} $ contre {b['cost_per_correct']:.6f} $ "
-              f"({d:+.1%}) → {'CONFIRMÉE' if d < 0 else 'RÉFUTÉE'}")
-    else:
-        print("  H2 : coûts non disponibles pour l'un des lots")
+    for tag, ka, kc in (("v1", "accuracy", "cost_per_correct"), ("v2", "accuracy_v2", "cost_per_correct_v2")):
+        if a[ka] is None or b[ka] is None:
+            print(f"  [{tag}] non disponible pour l'un des lots")
+            continue
+        gap = a[ka] - b[ka]
+        print(f"  [{tag}] H1 bonnes réponses : vues {a[ka]:.1%} contre tables brutes {b[ka]:.1%} "
+              f"(écart {gap * 100:+.1f} points, seuil +{H1_POINTS * 100:.0f}) → {'CONFIRMÉE' if gap >= H1_POINTS else 'RÉFUTÉE'}")
+        if a[kc] and b[kc]:
+            d = a[kc] / b[kc] - 1
+            print(f"  [{tag}] H2 coût par réponse correcte : vues {a[kc]:.6f} $ contre {b[kc]:.6f} $ "
+                  f"({d:+.1%}) → {'CONFIRMÉE' if d < 0 else 'RÉFUTÉE'}")
+        else:
+            print(f"  [{tag}] H2 : coûts non disponibles pour l'un des lots")
+
+
+# ---------------------------------------------------------------- relecture des échecs
+def _fmt_rows(rows, n=4):
+    shown = [[round(v, 6) if isinstance(v, float) else v for v in r] for r in rows[:n]]
+    return f"{shown}{' …(+%d)' % (len(rows) - n) if len(rows) > n else ''}"
+
+
+def explain_failures(conn, reference, db, run_id, only_qid=None, out=print):
+    """Pour chaque question ratée : la référence, ce que la dernière requête de l'agent renvoie, sa phrase.
+    Une question par bloc, avec son premier essai raté ; aucun appel à l'API."""
+    rows = conn.execute(
+        "SELECT v.qid, MIN(v.trial), COUNT(*), v.category FROM verdicts v WHERE v.run_id=? AND v.correct=0 "
+        + ("AND v.qid=? " if only_qid else "") + "GROUP BY v.qid ORDER BY v.qid",
+        (run_id, only_qid) if only_qid else (run_id,)).fetchall()
+    for qid, trial, n_failed, cat in rows:
+        item = reference[qid]
+        ans, sql = conn.execute("SELECT answer, last_sql FROM answers WHERE run_id=? AND qid=? AND trial=?",
+                                (run_id, qid, trial)).fetchone()
+        out(f"\n=== Q{qid} [{cat}] raté {n_failed} fois — {item['question']}")
+        if item["expected"] == "REFUS":
+            out("  attendu : un refus ; l'agent a répondu : " + (ans or "")[:200])
+            continue
+        out(f"  attendu : {_fmt_rows(item['expected']['rows'])}")
+        if not sql:
+            out("  l'agent n'a pas produit de requête : " + (ans or "")[:200])
+            continue
+        out(f"  requête (essai {trial}) : {' '.join(sql.split())[:300]}")
+        try:
+            got = db.query(sql)
+            out(f"  obtenu  : {_fmt_rows(got['rows'])}")
+        except Exception as e:  # noqa: BLE001
+            out(f"  la requête ne passe plus : {e}")
+        out(f"  phrase  : {(ans or '')[:220]}")

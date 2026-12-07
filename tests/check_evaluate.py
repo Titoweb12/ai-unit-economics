@@ -132,12 +132,42 @@ check(s4["correct"] == s4["passes"] and s4["failed_queries"] == 0, "variante bru
       f"{s4['correct']}/{s4['passes']}, refusées {s4['failed_queries']}")
 check("v_run_system" not in A.build_system_prompt("raw") and "v_run_system" in A.build_system_prompt("views"), "le prompt « brut » ne mentionne pas les vues de métriques")
 
+# ---- 4b. règle v2
+check(s["correct_v2"] == s["passes"], "v2 oracle : tout juste", f"{s['correct_v2']}/{s['passes']}")
+check(s3["correct_v2"] == 4, "v2 refus systématique : seulement les 4 refus", s3["correct_v2"])
+check(s2["correct_v2"] <= s2["correct"], "v2 mauvaise requête : jamais plus indulgente que v1 sur du faux", f"{s2['correct_v2']} vs {s2['correct']}")
+check(conn.execute("SELECT COUNT(*) FROM queries").fetchone()[0] >= s["passes"] - 8, "toutes les requêtes et résultats sont enregistrés")
+
+
+class _R:  # faux Result pour tester judge_v2 directement
+    def __init__(self, answer, rows, refused=False):
+        self.answer, self.refused, self.error = answer, refused, None
+        self.queries = [{"sql": "x", "ok": True, "error": None, "result": {"rows": rows, "columns": []}}]
+        self.last_result = self.queries[0]["result"]
+
+
+def _item(rows):
+    return {"id": 99, "expected": {"rows": rows}}
+
+
+check(E.judge_v2(_item([[1440]]), _R("Il y a 1 440 appels.", [["a", 1440], ["b", 7]])), "v2 : liste au lieu d'un total, valeur lue et citée → juste")
+check(not E.judge_v2(_item([[1440]]), _R("Il y a 1 440 appels.", [["a", 12]])), "v2 : valeur absente des résultats → faux")
+check(not E.judge_v2(_item([[1440]]), _R("Il y a 1 500 appels.", [["a", 1440]])), "v2 : valeur absente de la phrase → faux")
+check(E.judge_v2(_item([[0.7583]]), _R("Taux de succès : 75,8 %.", [[75.83]])), "v2 : pourcentage au lieu d'une proportion → juste")
+check(E.judge_v2(_item([["naif_strict"]]), _R("C'est le RAG strict.", [["naif_strict", 3]])), "v2 : nom courant d'un système accepté")
+check(not E.judge_v2(_item([[5]]), _R("Il y en a 5.", [["a"], ["b"]])), "v2 : nombre ni lu ni égal au nombre de lignes → faux")
+check(E.judge_v2(_item([[2]]), _R("Il y en a 2.", [["a"], ["b"]])), "v2 : entier = nombre de lignes du résultat → juste")
+
 # ---- 5. affichage
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     E.print_summary(s)
     E.print_summary(s3)
-check("bonnes réponses" in buf.getvalue(), "affichage de la synthèse")
+check("bonnes réponses" in buf.getvalue() and "règle v2" in buf.getvalue(), "affichage de la synthèse (v1 et v2)")
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    E.compare(conn, run, run)
+check("[v1] H1" in buf.getvalue() and "[v2] H2" in buf.getvalue(), "compare : H1 et H2 sur v1 et v2")
 
 print("\nTous les contrôles passent." if not bad else f"\n{bad} contrôle(s) en échec.")
 sys.exit(1 if bad else 0)
