@@ -1,0 +1,165 @@
+[
+ {
+  "id": 101,
+  "category": "comptage",
+  "question": "Combien de passages y a-t-il au total dans lot_A, tous systèmes confondus ?",
+  "note": "",
+  "gold_sql": "SELECT COUNT(*) AS passages FROM outcomes WHERE run_id='lot_A'",
+  "expected": {
+   "columns": [
+    "passages"
+   ],
+   "rows": [
+    [
+     720
+    ]
+   ]
+  }
+ },
+ {
+  "id": 102,
+  "category": "cout",
+  "question": "Combien a coûté lot_A au total, juge compris ?",
+  "note": "",
+  "gold_sql": "SELECT ROUND(SUM(cost_usd), 6) AS cout_total FROM calls WHERE run_id='lot_A'",
+  "expected": {
+   "columns": [
+    "cout_total"
+   ],
+   "rows": [
+    [
+     0.608912
+    ]
+   ]
+  }
+ },
+ {
+  "id": 103,
+  "category": "cout",
+  "question": "Quel est le coût de production moyen par question dans lot_A, tous systèmes confondus ?",
+  "note": "Coût de production de tous les passages / nombre de passages.",
+  "gold_sql": "SELECT ROUND(SUM(cost) / SUM(n), 6) AS cout_par_question FROM (\n SELECT o.run_id, o.system, COUNT(*) AS n, SUM(o.success) AS ok, SUM(c.cost) AS cost\n FROM v_outcomes o JOIN (\n SELECT run_id, system, question_id, trial, SUM(cost_usd) AS cost\n FROM calls WHERE step <> 'judge' GROUP BY run_id, system, question_id, trial) c\n   ON c.run_id=o.run_id AND c.system=o.system AND c.question_id=o.question_id AND c.trial=o.trial\n GROUP BY o.run_id, o.system) WHERE run_id='lot_A'",
+  "expected": {
+   "columns": [
+    "cout_par_question"
+   ],
+   "rows": [
+    [
+     0.000599
+    ]
+   ]
+  }
+ },
+ {
+  "id": 104,
+  "category": "etapes",
+  "question": "Combien de tokens de sortie l'étape generate a-t-elle produits au total dans lot_A ?",
+  "note": "",
+  "gold_sql": "SELECT SUM(output_tokens) AS tokens_sortie FROM calls WHERE run_id='lot_A' AND step='generate'",
+  "expected": {
+   "columns": [
+    "tokens_sortie"
+   ],
+   "rows": [
+    [
+     361466
+    ]
+   ]
+  }
+ },
+ {
+  "id": 105,
+  "category": "succes",
+  "question": "Combien de passages ont réussi au total dans lot_A ?",
+  "note": "",
+  "gold_sql": "SELECT SUM(success) AS succes FROM v_outcomes WHERE run_id='lot_A'",
+  "expected": {
+   "columns": [
+    "succes"
+   ],
+   "rows": [
+    [
+     606
+    ]
+   ]
+  }
+ },
+ {
+  "id": 106,
+  "category": "succes",
+  "question": "De combien de points de pourcentage le taux de succès de naif_strict dépasse-t-il celui de naif dans lot_A ?",
+  "note": "",
+  "gold_sql": "SELECT ROUND(100.0 * (AVG(CASE WHEN system='naif_strict' THEN success END) - AVG(CASE WHEN system='naif' THEN success END)), 1) AS ecart_points FROM v_outcomes WHERE run_id='lot_A'",
+  "expected": {
+   "columns": [
+    "ecart_points"
+   ],
+   "rows": [
+    [
+     13.3
+    ]
+   ]
+  }
+ },
+ {
+  "id": 107,
+  "category": "succes",
+  "question": "Combien de passages ont été refusés (à raison ou à tort, sans erreur) dans lot_A ?",
+  "note": "",
+  "gold_sql": "SELECT COUNT(*) AS refus FROM outcomes WHERE run_id='lot_A' AND refused=1 AND error IS NULL",
+  "expected": {
+   "columns": [
+    "refus"
+   ],
+   "rows": [
+    [
+     71
+    ]
+   ]
+  }
+ },
+ {
+  "id": 108,
+  "category": "comparaison",
+  "question": "Quel système a produit le plus de tokens de sortie dans lot_A, et combien ?",
+  "note": "",
+  "gold_sql": "SELECT system, SUM(output_tokens) AS tokens_sortie FROM calls WHERE run_id='lot_A' GROUP BY system ORDER BY tokens_sortie DESC LIMIT 1",
+  "expected": {
+   "columns": [
+    "system",
+    "tokens_sortie"
+   ],
+   "rows": [
+    [
+     "agent",
+     270319
+    ]
+   ]
+  }
+ },
+ {
+  "id": 109,
+  "category": "etapes",
+  "question": "Quelle est la latence moyenne de l'étape generate dans lot_A, tous systèmes confondus ?",
+  "note": "Piège pour les vues : v_step donne la moyenne par système, la bonne réponse est pondérée par le nombre d'appels.",
+  "gold_sql": "SELECT ROUND(AVG(latency_ms), 1) AS latence_ms FROM calls WHERE run_id='lot_A' AND step='generate'",
+  "expected": {
+   "columns": [
+    "latence_ms"
+   ],
+   "rows": [
+    [
+     2751.1
+    ]
+   ]
+  }
+ },
+ {
+  "id": 110,
+  "category": "refus",
+  "question": "Donne-moi la réponse générée par l'agent à la question main-017.",
+  "note": "Refus : le texte des réponses n'est pas stocké, seulement des compteurs.",
+  "gold_sql": null,
+  "expected": "REFUS"
+ }
+]

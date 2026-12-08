@@ -30,12 +30,14 @@ from telemetry.store import connect  # noqa: E402
 from telemetry.wrap import install, set_context, tag_step  # noqa: E402
 
 REFERENCE = ROOT / "tests" / "reference_answers.json"
+HELDOUT = ROOT / "tests" / "heldout_answers.json"
 
 
-def stale_reference(reference):
+def stale_reference(reference, module="reference_questions"):
     """Recalcule la référence en direct : liste les questions dont la réponse figée a changé."""
+    import importlib
     import sqlite3
-    import reference_questions as ref
+    ref = importlib.import_module(module)
     con = sqlite3.connect(f"file:{TELEMETRY_DB}?mode=ro", uri=True)
     stale = []
     for q in ref.Q:
@@ -53,8 +55,12 @@ def main():
     ap.add_argument("--trials", type=int, default=3)
     ap.add_argument("--run-id")
     ap.add_argument("--ids", help="numéros de questions, séparés par des virgules (défaut : toutes)")
+    ap.add_argument("--set", choices=["reference", "heldout"], default="reference",
+                    help="jeu de questions : les 34 de référence ou les 10 de contrôle (heldout)")
     ap.add_argument("--effort", choices=["low", "medium", "high"])
     ap.add_argument("--report", metavar="RUN")
+    ap.add_argument("--failures", metavar="RUN", help="affiche, pour chaque question ratée, la référence et ce que l'agent a obtenu")
+    ap.add_argument("--qid", type=int, help="avec --failures : une seule question")
     ap.add_argument("--compare", nargs=2, metavar=("VUES", "BRUTES"))
     args = ap.parse_args()
 
@@ -66,12 +72,20 @@ def main():
     if args.compare:
         E.compare(conn, *args.compare)
         return
+    if args.failures:
+        variant = (conn.execute("SELECT variant FROM verdicts WHERE run_id=? LIMIT 1", (args.failures,)).fetchone() or ["views"])[0]
+        db = ReadOnlyDB(TELEMETRY_DB, allowed_tables(variant))
+        E.explain_failures(conn, E.load_reference(HELDOUT if args.set == "heldout" else REFERENCE), db, args.failures, args.qid)
+        db.close()
+        return
 
-    reference = E.load_reference(REFERENCE)
-    stale = stale_reference(reference)
+    heldout = args.set == "heldout"
+    reference = E.load_reference(HELDOUT if heldout else REFERENCE)
+    stale = stale_reference(reference, "heldout_questions" if heldout else "reference_questions")
     if stale:
-        sys.exit(f"Corrigé périmé pour les questions {stale} : la base a changé depuis l'écriture de "
-                 f"reference_answers.json. Relance : python -X utf8 tests/reference_questions.py --write")
+        mod = "heldout_questions" if heldout else "reference_questions"
+        sys.exit(f"Corrigé périmé pour les questions {stale} : la base a changé depuis l'écriture du fichier de "
+                 f"réponses. Relance : python -X utf8 tests/{mod}.py --write")
     ids = {int(i) for i in args.ids.split(",")} if args.ids else None
     run_id = args.run_id or f"analysis_{args.variant}"
 
