@@ -78,6 +78,8 @@ _DEFS_RAW = """DEFINITIONS (fixed, same as the project README)
 _WORK = """HOW TO WORK
 - Write one SQLite SELECT at a time. If the result is an error, read the message and correct the query. You have at most {max_queries} queries per question.
 - If a result says it is truncated, aggregate or add a LIMIT instead of reading more rows.
+- Let SQL do all arithmetic: every total, sum, average, ratio, difference or percentage you give must come from a SUM, COUNT, AVG or division in your query, so that the number appears in the result. Never add, subtract or divide numbers yourself. A weighted average needs the raw rows (SUM of values / SUM of counts), not an average of averages.
+- Answer the question as asked: when it asks for one total or one figure (all systems together, the whole batch), run one query that returns that single figure instead of a breakdown you would have to add up.
 - Then answer in the language of the question, in 1 to 3 sentences, with the numbers from the result (units: $, %, tokens), and name the batch(es) you used. If the result is empty, say that nothing matches. Do not mention SQL unless asked.
 
 REFUSE (call refuse with a one-sentence reason in the language of the question) when the question:
