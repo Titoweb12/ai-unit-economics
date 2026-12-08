@@ -2,7 +2,7 @@
 
 **How much does one successful answer cost, failures and refusals included, and from what volume and success rate does a RAG or an agent pay for itself?**
 
-This project measures what two AI approaches really cost per answer, then models when they pay for themselves. A natural-language analysis agent over the data is next. It keeps two layers strictly apart:
+This project measures what two AI approaches really cost per answer, then models when they pay for themselves. A natural-language analysis agent then answers questions about the measured data (see [Analysis agent](#analysis-agent-asking-the-measured-data-in-plain-language)). The project keeps two layers strictly apart:
 
 - **Measured**: tokens, cost, success, wasted spend, reconciled against the provider's billing console.
 - **Modelled** (see [Modelled layer](#modelled-layer)): value, ROI and break-even, built on explicit, adjustable assumptions. Illustrative, never presented as data.
@@ -43,6 +43,9 @@ All three come from my previous project, [AWS-Agentic-Rag](https://github.com/Ti
 **Cost of a call** = (input tokens × input price + output tokens × output price) / 1,000,000, using the token counts returned by the provider. Prices are in `config/prices.json`, dated 2026-11-02: Claude Haiku 5.5 at $0.10 / $0.50 per million input / output tokens, Titan Text Embeddings V2 at $0.20 per million input tokens. A missing price gives no cost, never a silent zero. Cache tokens are recorded but not priced.
 
 **Cost per success** = production spend of *all* runs, successes and failures, divided by the number of successes.
+**Cost per question** = production spend of *all* runs, successes and failures, divided by the number of runs. It is the basic unit: cost per success = cost per question / success rate.
+
+**Refusal rate** = share of runs where the system declines to answer. A refusal is correct when the question has no answer in the corpus or is off-topic, and wrongful when it does have one; only the second counts as a failure. The dashboard shows the wrongful refusals among the failure causes (section 4) and the correct ones in the modelled scenario (section 5).
 
 **Wasted spend** = production spend of failed runs / total production spend. The two are linked: cost per success = average cost of a successful answer / (1 − wasted share).
 
@@ -108,6 +111,48 @@ With the default assumptions:
 
 **How to read it.** The agent delivers about 40 % fewer wrong answers than the strict RAG (6.5 % vs 11.0 %), but gives more "no useful answer". Per question it beats the strict RAG once a wrong answer costs more than about $3.55 (5.3 min of work); between pairs of batches this threshold ranges from 2.6 to 11.2 min. Below that cost the strict RAG wins, above it the agent does. The conclusion therefore rests on an assumption (what a wrong answer costs), not on a measurement.
 
+## Analysis agent: asking the measured data in plain language
+
+A small agent answers questions such as *"What did the grade step cost in agent_base2?"* from the **measured** layer only. It runs read-only SQL on `telemetry.db` and answers from the result. It refuses anything that rests on assumptions (ROI, break-even: those belong to the Scenario section), anything that writes, and anything the database does not hold (the text of questions or answers).
+
+- **Model:** Claude Haiku 5.5, about **0.0007 $ per question** (measured by the same telemetry wrapper as everything else; logged to a separate `analysis.db` so the corrigé data stays untouched).
+- **Guard (`src/analysis/guard.py`):** read-only connection, a single `SELECT`/`WITH`, a table and function allowlist enforced by SQLite's authorizer, 200 rows maximum, 5 s timeout. 27 checks attack it.
+- **Loop:** at most 3 queries per question; the model sees the error message and corrects itself.
+- **Two ways to give it the data**, compared in the evaluation: *views*, three temporary SQL views built on `v_outcomes` (`v_pass` per run, `v_run_system` per batch and system with cost per question, cost per success, wasted share and refusal rates, `v_step` per step; created per connection, never stored in the database), or *raw tables* only (`calls`, `outcomes`, `v_outcomes`).
+
+### How it was evaluated
+
+34 reference questions (counts, costs, success, steps, comparisons, 12 of 34 must be refused), each with a hand-written gold SQL whose answer is frozen in `tests/reference_answers.json`. Each question is asked 3 times (102 passes per run). Scoring rules and two hypotheses were written **before** the first run:
+
+- **H1:** with the metric views, accuracy is at least 10 points above the same agent on raw tables.
+- **H2:** with the views, cost per correct answer is lower.
+
+The first scoring rule (v1) compared the shape of the last SQL result. After reading the failures it turned out too brittle (49.54 % vs 0.4954, a list instead of a total). A second rule (**v2**) was written and dated **before** the next runs: an answer is correct if its sentence contains every expected value **and** each value appears in the result of at least one successful query (the value was read, not computed in the model's head). Both rules are reported. v2 was audited on 15 random passes that v1 rejected and v2 accepted: all 15 were genuinely correct (0 false positives; with 15 samples this cannot exclude up to ~18 %).
+
+| Run | Prompt | Views, v2 | Raw tables, v2 |
+|---|---|---|---|
+| 34 questions, first run (v1 rule only) | original | 62/102 (60.8 %, v1) | 66/102 (64.7 %, v1) |
+| 34 questions | original | 88/102 (86.3 %) | 93/102 (91.2 %) |
+| 34 questions | + "SQL does the arithmetic" | **96/102 (94.1 %)** | **97/102 (95.1 %)** |
+| 10 held-out questions, written before the prompt change | original | 15/30 (50.0 %) | 27/30 (90.0 %) |
+| 10 held-out questions | + "SQL does the arithmetic" | **26/30 (86.7 %)** | 27/30 (90.0 %) |
+
+### What it showed
+
+- **H1 is refuted.** The views never beat raw tables on accuracy (+1.0, −4.9, −1.0 points on the three comparisons of the 34 questions, −3.3 on the held-out set). The gaps are inside the run-to-run noise of about ±3 points.
+- **H2 is borderline.** Cost per correct answer is 3.9 % lower with views on the 34 questions (0.000749 $ vs 0.000779 $) and 6.7 % higher on the held-out set.
+- **The real finding is the prompt.** Most failures were the model adding or dividing numbers *in its head* (a total of three per-system rows, a percentage). The numbers were often right, but unchecked. Two generic rules (let SQL do all arithmetic; answer with one query returning the single figure asked) raised the views from 86.3 % to 94.1 % and from 50 % to 86.7 % on questions never used to tune the prompt. Raw tables barely moved because they already let the model write `SUM(...)`.
+- **A design lesson for the views:** they are per system and per step, with no total per batch, which pushes the agent towards mental sums. A per-batch view would have avoided most of those failures.
+- **The cost of getting the prompt right was small:** the whole experiment (8 runs, about 530 agent answers) cost under 1 $.
+
+### Limits, stated plainly
+
+- The held-out set was written knowing the failure mode, so it is not a neutral test; it shows the fix generalises, not that the agent is generally correct.
+- Q108 ("which system produced the most output tokens?") is ambiguous: the reference counts all calls including the judge, the agent excludes the judge, which follows the project's convention. Three passes per variant fail because of the reference, not the agent. Scores are published as frozen.
+- Q6 fails by form in v2: the agent writes "un seul appel" in words and the check looks for the digit 1. Small numbers (0, 1) are checked weakly.
+- 34 questions × 3 trials is a small sample, and questions are not independent; treat differences of a few points as noise.
+- The agent is not trusted for money decisions: refusing every ROI or break-even question is by design.
+
 ## Limits
 
 - **The judge is Haiku, the same family as the generators**, which can favour them. One unsupported claim is enough to fail an answer, which is strict. "Wrong answer" in the modelled layer means a judge-found unsupported claim.
@@ -164,6 +209,19 @@ python -X utf8 tests/check_model.py
 python -X utf8 src/compare.py agent_base2 agent_effort_low --hyp effort_low
 ```
 
+**Analysis agent** (needs an Anthropic key; answers are logged to `data/analysis.db`, never to `telemetry.db`):
+
+```bash
+python -X utf8 src/analysis/ask.py "What share of the agent's cost comes from the grade step in agent_base2?" --show
+python -X utf8 src/run_analysis.py --variant views --trials 3 --run-id my_run     # 34 reference questions
+python -X utf8 src/run_analysis.py --set heldout --variant raw --trials 3 --run-id my_run_raw
+python -X utf8 src/run_analysis.py --compare my_run my_run_raw                    # H1 / H2, both scoring rules
+python -X utf8 src/run_analysis.py --failures my_run                              # what the agent got wrong
+python -X utf8 tests/check_metrics.py && python -X utf8 tests/check_guard.py && python -X utf8 tests/check_agent.py && python -X utf8 tests/check_evaluate.py
+```
+
+A full run of the 34 questions costs about $0.07.
+
 ## Repository layout
 
 ```
@@ -174,10 +232,13 @@ src/report.py             SQL report and billing reconciliation
 src/compare.py            variant vs reference, with pre-registered hypotheses
 src/model.py              modelled layer: value, break-even, crossover
 src/dashboard.py          Streamlit dashboard (measured + modelled)
-tests/                    checks for the store, the wrapper and the model
+src/analysis/             analysis agent: metric views, SQL guard, agent loop, evaluation, one-question CLI
+src/run_analysis.py       runs and compares the agent evaluation (views vs raw tables)
+tests/                    checks for the store, the wrapper, the model and the agent
+tests/reference_*         34 reference questions and their frozen answers (heldout_*: 10 control questions)
 data/                     telemetry.db (git-ignored)
 ```
 
 ## Status
 
-Done: telemetry, measurement batches, reconciliation, cost-variant experiments, modelled layer, dashboard. Next: a natural-language analysis agent over the database (read-only SQL), a Docker deployment with a static snapshot.
+Done: telemetry, measurement batches, reconciliation, cost-variant experiments, modelled layer, dashboard, metric views, a read-only analysis agent with its evaluation. Next: the agent inside the dashboard, a Docker deployment with a static snapshot.
