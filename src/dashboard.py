@@ -39,6 +39,8 @@ TEXT = {
         "title": "How much does one successful answer cost?",
         "caption": "Batch “{run}” · measured only (real tokens × dated prices) · no business value or ROI on this page.",
         "s1": "1. Key figures",
+        "cost1000q": "Cost per 1,000 questions",
+        "cost1000q_help": "All runs, successes and failures, divided by the number of runs",
         "cost1000": "Cost per 1,000 successes",
         "success_rate": "Success rate",
         "success_help": "{ok} successes out of {n} runs",
@@ -97,6 +99,8 @@ TEXT = {
         "title": "Combien coûte une réponse réussie ?",
         "caption": "Lot « {run} » · mesuré uniquement (tokens réels × prix datés) · aucune valeur métier ni ROI sur cette page.",
         "s1": "1. Chiffres clés",
+        "cost1000q": "Coût pour 1 000 questions",
+        "cost1000q_help": "Tous les passages, succès et échecs, divisés par le nombre de passages",
         "cost1000": "Coût pour 1 000 succès",
         "success_rate": "Taux de succès",
         "success_help": "{ok} succès sur {n} passages",
@@ -155,6 +159,8 @@ TEXT = {
         "title": "Quanto costa una risposta riuscita?",
         "caption": "Lotto «{run}» · solo misurato (token reali × prezzi datati) · nessun valore di business né ROI in questa pagina.",
         "s1": "1. Cifre chiave",
+        "cost1000q": "Costo per 1.000 domande",
+        "cost1000q_help": "Tutte le esecuzioni, successi e fallimenti, divise per il numero di esecuzioni",
         "cost1000": "Costo per 1.000 successi",
         "success_rate": "Tasso di successo",
         "success_help": "{ok} successi su {n} esecuzioni",
@@ -328,7 +334,10 @@ if runs.empty:
     st.stop()
 
 with st.sidebar:
-    run = st.selectbox(L["run_label"], runs["run_id"], index=len(runs) - 1)
+    # lot de référence en premier, essais jetables (essai_*) à la fin, le reste par ordre chronologique
+    ids = list(runs["run_id"])
+    ids = [r for r in ids if not r.startswith("essai")] + [r for r in ids if r.startswith("essai")]
+    run = st.selectbox(L["run_label"], ids, index=ids.index("lot_A") if "lot_A" in ids else 0, key="run_sel")
     show_judge = st.checkbox(L["judge_box"], value=False)
     st.caption(L["judge_help"])
 
@@ -362,6 +371,7 @@ def summarize(g):
             "ok": ok,
             "rate": ok / n,
             "spend": spend,
+            "cpq": spend / n,
             "cps": spend / ok if ok else None,
             "wasted": g.loc[g["success"] == 0, "total_cost"].sum() / spend if spend else 0,
         }
@@ -376,6 +386,7 @@ cols = st.columns(len(by_sys))
 for col, (system, r) in zip(cols, by_sys.iterrows()):
     with col:
         st.markdown(f"**{SYS[system]}**")
+        st.metric(L["cost1000q"], f"{r['cpq'] * 1000:.3f} $", help=L["cost1000q_help"])
         st.metric(L["cost1000"], f"{r['cps'] * 1000:.3f} $")
         st.metric(L["success_rate"], f"{r['rate']:.0%}", help=L["success_help"].format(ok=int(r["ok"]), n=int(r["n"])))
         st.metric(L["wasted"], f"{r['wasted']:.0%}", help=L["wasted_help"])
