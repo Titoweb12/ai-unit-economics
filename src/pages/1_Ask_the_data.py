@@ -8,7 +8,7 @@ import os
 import pandas as pd
 import streamlit as st
 
-from analysis import service
+from analysis import gate, service
 
 st.set_page_config(page_title="Ask the data", layout="wide")
 
@@ -42,6 +42,26 @@ if not os.environ.get("ANTHROPIC_API_KEY"):
         os.environ["ANTHROPIC_API_KEY"] = st.secrets["ANTHROPIC_API_KEY"]
     except Exception:  # noqa: BLE001 - pas de fichier de secrets, ou clé absente
         pass
+
+# code d'accès : la démo appelle une API payante, donc elle reste fermée sans le code
+expected = gate.configured_code(os.environ, st.secrets)
+if not expected:
+    st.warning("This demo is closed: no access code is configured on this server.")
+    st.stop()
+if not st.session_state.get("unlocked"):
+    st.session_state.setdefault("tries", 0)
+    st.info("This demo calls a paid API, so it is protected by an access code "
+            "(ask me for it, or watch the demo video). The dashboard stays public.")
+    with st.form("unlock"):
+        entered = st.text_input("Access code", type="password")
+        submitted = st.form_submit_button("Unlock")
+    if submitted:
+        ok, st.session_state["tries"], message = gate.attempt(entered, expected, st.session_state["tries"])
+        if ok:
+            st.session_state["unlocked"] = True
+            st.rerun()
+        st.error(message)
+    st.stop()
 
 if not service.TELEMETRY_DB.exists():
     st.error("The measurement database is not available on this server.")
