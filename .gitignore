@@ -6,3 +6,6 @@ __pycache__/
 data/
 *.db
 echecs_*.txt
+
+# the public snapshot of the measurements is versioned on purpose
+!snapshot/telemetry.db
