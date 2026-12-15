@@ -21,7 +21,10 @@ COPY --chown=user config config
 COPY --chown=user src src
 COPY --chown=user snapshot snapshot
 
-# Mesures : copie en lecture seule dans l'image ; l'agent n'écrit que data/analysis.db (éphémère)
+# Mesures : copie en lecture seule dans l'image ; l'agent n'écrit que data/analysis.db.
+# Le dossier data est créé ici (propriétaire : user) pour qu'un volume monté dessus soit inscriptible :
+#   docker run -v aue-data:/home/user/app/data ...  -> analysis.db survit aux redémarrages
+RUN mkdir -p data
 ENV AUE_DB=snapshot/telemetry.db
 EXPOSE 7860
 CMD ["streamlit", "run", "src/dashboard.py", "--server.port=7860", "--server.address=0.0.0.0", "--server.headless=true"]
