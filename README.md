@@ -7,6 +7,8 @@ This project measures what two AI approaches really cost per answer, then models
 - **Measured**: tokens, cost, success, wasted spend, reconciled against the provider's billing console.
 - **Modelled** (see [Modelled layer](#modelled-layer)): value, ROI and break-even, built on explicit, adjustable assumptions. Illustrative, never presented as data.
 
+**Live demo:** [dashboard and "Ask the data" page](https://ai-unit-economics-v3fvhgty3cykupbgjry9xm.streamlit.app/). The dashboard is public. The "Ask the data" page calls a paid API, so it asks for an access code: it is available on request (see [Deployment](#deployment)).
+
 ## The three systems compared
 
 | System | What it is |
@@ -115,7 +117,7 @@ With the default assumptions:
 
 A small agent answers questions such as *"What did the grade step cost in agent_base2?"* from the **measured** layer only. It runs read-only SQL on `telemetry.db` and answers from the result. It refuses anything that rests on assumptions (ROI, break-even: those belong to the Scenario section), anything that writes, and anything the database does not hold (the text of questions or answers).
 
-- **Model:** Claude Haiku 5.5, about **0.0007 $ per question** (measured by the same telemetry wrapper as everything else; logged to a separate `analysis.db` so the corrigé data stays untouched).
+- **Model:** Claude Haiku 5.5, about **0.0007 $ per question** (measured by the same telemetry wrapper as everything else; logged to a separate `analysis.db` so the measured data stays untouched).
 - **Guard (`src/analysis/guard.py`):** read-only connection, a single `SELECT`/`WITH`, a table and function allowlist enforced by SQLite's authorizer, 200 rows maximum, 5 s timeout. 27 checks attack it.
 - **Loop:** at most 3 queries per question; the model sees the error message and corrects itself.
 - **Two ways to give it the data**, compared in the evaluation: *views*, three temporary SQL views built on `v_outcomes` (`v_pass` per run, `v_run_system` per batch and system with cost per question, cost per success, wasted share and refusal rates, `v_step` per step; created per connection, never stored in the database), or *raw tables* only (`calls`, `outcomes`, `v_outcomes`).
@@ -143,7 +145,7 @@ The first scoring rule (v1) compared the shape of the last SQL result. After rea
 - **H2 is borderline.** Cost per correct answer is 3.9 % lower with views on the 34 questions (0.000749 $ vs 0.000779 $) and 6.7 % higher on the held-out set.
 - **The real finding is the prompt.** Most failures were the model adding or dividing numbers *in its head* (a total of three per-system rows, a percentage). The numbers were often right, but unchecked. Two generic rules (let SQL do all arithmetic; answer with one query returning the single figure asked) raised the views from 86.3 % to 94.1 % and from 50 % to 86.7 % on questions never used to tune the prompt. Raw tables barely moved because they already let the model write `SUM(...)`.
 - **A design lesson for the views:** they are per system and per step, with no total per batch, which pushes the agent towards mental sums. A per-batch view would have avoided most of those failures.
-- **The cost of getting the prompt right was small:** the whole experiment (8 runs, about 530 agent answers) cost under 1 $.
+- **The cost of getting the prompt right was small:** the whole experiment (10 runs, 732 agent answers) cost about $0.50.
 
 ### Limits, stated plainly
 
@@ -179,7 +181,14 @@ pip install -r requirements.txt
 streamlit run src/dashboard.py
 ```
 
-The measurement database is not stored in the repository (`data/` is git-ignored), so a fresh clone has nothing to display until a measurement has been run. A self-contained snapshot, without question text, keys or account data, is planned with the Docker deployment.
+The working database is not stored in the repository (`data/` is git-ignored). A fresh clone can still display everything from the public snapshot `snapshot/telemetry.db` (no question text, keys or account data), by pointing the dashboard at it:
+
+```bash
+AUE_DB=snapshot/telemetry.db streamlit run src/dashboard.py          # Linux, macOS, Git Bash
+$env:AUE_DB="snapshot/telemetry.db"; streamlit run src/dashboard.py   # PowerShell
+```
+
+The "Ask the data" page also needs an Anthropic key and an access code, both in a git-ignored `.env` (`ANTHROPIC_API_KEY`, `AGENT_ACCESS_CODE`). Without an access code the page stays closed on purpose. The snapshot is rebuilt with `python -X utf8 src/make_snapshot.py`, which lists every long text value for review before you commit it.
 
 **New measurement** (needs `requirements-measure.txt`, an Anthropic key, AWS access to Bedrock, and the RAG project cloned in a sibling folder named `Aws-Agentic-Rag`, with its `.env`):
 
@@ -218,9 +227,33 @@ python -X utf8 src/run_analysis.py --set heldout --variant raw --trials 3 --run-
 python -X utf8 src/run_analysis.py --compare my_run my_run_raw                    # H1 / H2, both scoring rules
 python -X utf8 src/run_analysis.py --failures my_run                              # what the agent got wrong
 python -X utf8 tests/check_metrics.py && python -X utf8 tests/check_guard.py && python -X utf8 tests/check_agent.py && python -X utf8 tests/check_evaluate.py
+python -X utf8 tests/check_service.py && python -X utf8 tests/check_gate.py                  # web page protections and access code
 ```
 
 A full run of the 34 questions costs about $0.07.
+
+## Deployment
+
+| Where | What | Cost |
+|---|---|---|
+| Streamlit Community Cloud | Permanent public demo: dashboard plus the "Ask the data" page, started from `src/dashboard.py` | free |
+| Docker + Docker Compose (tested locally) | The same app in an image, behind a Caddy reverse proxy that handles HTTPS | free locally |
+
+How it is put together:
+
+- **The measurements are a frozen snapshot.** `src/make_snapshot.py` copies `data/telemetry.db` to `snapshot/telemetry.db` after checking that it holds only the expected tables and columns, and prints every long text value for review before anything is published. No question, answer or prompt text is in it. The deployed app reads it read-only (`AUE_DB`).
+- **The agent's own log is separate.** Each question asked on the site is logged to `analysis.db`; the daily budget is computed from it. In the Docker setup it lives on a named volume and survives restarts and rebuilds. On Streamlit Community Cloud the disk is ephemeral, so that daily counter resets when the app restarts.
+- **The money is capped outside the code.** The demo uses its own API key, created in a dedicated workspace with a monthly spend limit of $2. The in-app limits (300 characters per question, 10 questions per session, $0.25 and 300 questions per day, one question at a time) are a first layer, not the guarantee.
+- **Secrets never enter the repository or the image.** The API key and the access code come from environment variables or the host's secrets store. A missing access code leaves the page closed.
+
+Run the containers locally (needs Docker and a `.env` with `ANTHROPIC_API_KEY` and `AGENT_ACCESS_CODE`):
+
+```
+docker compose up -d --build     # app + Caddy, https://localhost
+docker compose down              # stop (volumes are kept)
+```
+
+Measured once on the local container (`docker stats`, after a few questions): about 205 MiB of memory. This is one reading at low load, not a capacity test. A short-lived deployment on an AWS EC2 instance is planned; it is not part of what is running today.
 
 ## Repository layout
 
@@ -232,13 +265,17 @@ src/report.py             SQL report and billing reconciliation
 src/compare.py            variant vs reference, with pre-registered hypotheses
 src/model.py              modelled layer: value, break-even, crossover
 src/dashboard.py          Streamlit dashboard (measured + modelled)
+src/pages/               "Ask the data" page (same Streamlit app)
+src/make_snapshot.py      public copy of the measurements, with checks
 src/analysis/             analysis agent: metric views, SQL guard, agent loop, evaluation, one-question CLI
 src/run_analysis.py       runs and compares the agent evaluation (views vs raw tables)
 tests/                    checks for the store, the wrapper, the model and the agent
 tests/reference_*         34 reference questions and their frozen answers (heldout_*: 10 control questions)
 data/                     telemetry.db (git-ignored)
+snapshot/                 telemetry.db, the public frozen copy (versioned on purpose)
+Dockerfile, docker-compose.yml, Caddyfile   container deployment
 ```
 
 ## Status
 
-Done: telemetry, measurement batches, reconciliation, cost-variant experiments, modelled layer, dashboard, metric views, a read-only analysis agent with its evaluation. Next: the agent inside the dashboard, a Docker deployment with a static snapshot.
+Done: telemetry, measurement batches, reconciliation, cost-variant experiments, modelled layer, dashboard, metric views, a read-only analysis agent with its evaluation. The agent inside the dashboard behind an access code, a public demo, and a Docker/Compose deployment with a static snapshot. Next: a short AWS EC2 deployment and a portfolio site.
