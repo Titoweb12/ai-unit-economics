@@ -1,0 +1,6 @@
+# Caddy : reverse proxy + certificat HTTPS automatique (Let's Encrypt) pour le nom de domaine DOMAIN.
+# En local (DOMAIN=localhost) il utilise un certificat de test : le navigateur affichera un avertissement.
+{$DOMAIN:localhost} {
+	encode gzip
+	reverse_proxy app:7860
+}

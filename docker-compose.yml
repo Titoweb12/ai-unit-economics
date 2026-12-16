@@ -1,0 +1,37 @@
+# Démo AI Unit Economics : l'app Streamlit derrière Caddy (HTTPS automatique).
+#   docker compose up -d --build     # démarre (construit l'image si besoin)
+#   docker compose logs -f           # journaux
+#   docker compose down              # arrête (les volumes sont conservés)
+#
+# Secrets : le fichier .env (jamais versionné) contient ANTHROPIC_API_KEY et AGENT_ACCESS_CODE.
+# DOMAIN (même fichier .env, facultatif) : nom de domaine public ; par défaut « localhost » pour tester chez soi.
+services:
+  app:
+    build: .
+    image: ai-unit-economics
+    env_file: .env
+    volumes:
+      - aue-data:/home/user/app/data     # analysis.db survit aux redémarrages et aux reconstructions
+    restart: unless-stopped
+    expose:
+      - "7860"                           # visible seulement par Caddy, pas publié sur Internet
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data                 # certificats HTTPS
+      - caddy-config:/config
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  aue-data:
+  caddy-data:
+  caddy-config:
